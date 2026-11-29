@@ -9,6 +9,14 @@ extensions menu to use it.
 і ключ доступу, налаштовані в основному застосунку DeepL-oFM. Воно додає власну
 дію в меню розширень Safari. Для запуску виберіть у цьому меню **DeepL-oFM**.
 
+## Request limits / Обмеження сервісів
+
+Protected model IDs, URLs, email addresses and numeric-only cells are preserved without sending a translation request. Ordinary prose still requires a validated translation.
+After a short request limit, the page keeps completed text, shows a countdown and makes up to three consecutive retries (at least two seconds apart). A server-requested wait over 90 seconds stops automatically. Stop, navigation and showing the original cancel pending retries. Starting again after an error with the same language keeps completed fragments. Error messages identify both providers using safe categories, without exposing credentials or server responses.
+
+Захищені назви моделей, адреси, електронна пошта й числові комірки зберігаються без запиту на переклад. Звичайний текст, як і раніше, потребує перевіреного перекладу.
+Після короткого ліміту сторінка зберігає готовий текст, показує відлік і робить до трьох послідовних повторів з інтервалом щонайменше дві секунди. Якщо сервіс просить чекати понад 90 секунд, автоматичні спроби припиняються. Зупинка, перехід і повернення оригіналу скасовують очікування. Повторний запуск після помилки з тією самою мовою зберігає готові фрагменти. Повідомлення пояснює причини відмови обох сервісів без ключів і тексту серверних відповідей.
+
 ## Local Apple translation / Локальний переклад Apple
 
 On macOS 26 / iOS 26 or newer, **Prefer local Apple translation** in the main

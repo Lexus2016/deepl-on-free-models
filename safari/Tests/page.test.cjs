@@ -213,7 +213,7 @@ test('one failed fragment does not prevent later translations / Одна пом�
 });
 
 test('systemic errors stop requests and preserve originals / Загальні помилки зупиняють запити', async () => {
-  for (const error of ['setup', 'rateLimited', 'connection', 'native']) {
+  for (const error of ['setup', 'connection', 'native']) {
     const {page, calls, command} = await setup('<p>Bonjour</p><p>Deuxième</p>', async () => ({error}));
     try {
       await command('start');
@@ -224,6 +224,62 @@ test('systemic errors stop requests and preserve originals / Загальні п
       assert.equal(await page.locator('p').first().textContent(), 'Bonjour');
     } finally { await page.close(); }
   }
+});
+
+test('rate limits pause with provider reasons and resume only the unfinished text / Ліміт призупиняє переклад без втрати готового',async()=>{
+  let limited = true;
+  const {page,calls,command}=await setup('<p>Bonjour</p><p>Deuxième</p><p>Troisième</p>',async text=>{
+    if(text==='Deuxième' && limited){limited=false;return {error:'rateLimited',retryAfter:2,providerErrors:[{provider:'Groq',error:'rateLimited'},{provider:'Backup',error:'translation'}]}}
+    return text.toUpperCase();
+  });
+  try{
+    await command('start');await page.waitForFunction(()=>__deepLOFMPage.status().phase==='waiting');
+    assert.equal((await command('status')).completed,1);assert.equal((await command('status')).failed,0);
+    const badge=page.locator('[data-deepl-ofm-progress]');
+    assert.match(await badge.getAttribute('aria-label'),/Продовжу через/);
+    assert.match(await badge.getAttribute('aria-label'),/Backup: не вдалося перевірити переклад/);
+    await page.evaluate(()=>{for(let i=0;i<20;i++)dispatchEvent(new Event('scroll'))});
+    await page.waitForTimeout(250);assert.equal(calls.length,2);
+    await page.waitForFunction(()=>document.querySelectorAll('p')[2].textContent==='TROISIÈME');
+    assert.deepEqual(calls.map(call=>call.text),['Bonjour','Deuxième','Deuxième','Troisième']);
+    assert.equal((await command('status')).failed,0);
+    await command('restore');assert.equal(await page.locator('p').first().textContent(),'Bonjour');
+  }finally{await page.close()}
+});
+
+test('rate-limit retries are bounded and long quota waits stop immediately / Повтори обмежені, довгий ліміт зупиняє переклад',async()=>{
+  for(const retryAfter of [0,3600]){
+    const {page,calls,command}=await setup('<p>Bonjour</p>',async()=>({error:'rateLimited',retryAfter}));
+    try{
+      await command('start');await page.waitForFunction(()=>__deepLOFMPage.status().phase==='error');
+      assert.equal(calls.length,retryAfter===0?4:1);assert.equal((await command('status')).active,false);
+      assert.equal(await page.locator('p').textContent(),'Bonjour');
+    }finally{await page.close()}
+  }
+});
+
+test('stop and navigation cancel a pending quota retry / Зупинка й перехід скасовують повтор після ліміту',async()=>{
+  for(const operation of ['stop','navigate']){
+    const {page,calls,command}=await setup('<p>Bonjour</p>',async()=>({error:'rateLimited',retryAfter:2}));
+    try{
+      await command('start');await page.waitForFunction(()=>__deepLOFMPage.status().phase==='waiting');
+      if(operation==='stop')await command('stop');else await page.evaluate(()=>dispatchEvent(new Event('popstate')));
+      await page.waitForTimeout(2200);assert.equal(calls.length,1);assert.equal((await command('status')).active,false);
+    }finally{await page.close()}
+  }
+});
+
+test('manual continuation after a provider error keeps completed fragments / Ручне продовження зберігає готові фрагменти',async()=>{
+  let healthy=false;
+  const {page,calls,command}=await setup('<p>Bonjour</p><p>Deuxième</p>',async text=>text==='Deuxième'&&!healthy?{error:'connection'}:text.toUpperCase());
+  try{
+    await command('start');await page.waitForFunction(()=>__deepLOFMPage.status().phase==='error');
+    assert.equal(await page.locator('p').first().textContent(),'BONJOUR');
+    healthy=true;await command('start');
+    await page.waitForFunction(()=>document.querySelectorAll('p')[1].textContent==='DEUXIÈME');
+    assert.deepEqual(calls.map(call=>call.text),['Bonjour','Deuxième','Deuxième']);
+    await command('restore');assert.equal(await page.locator('p').first().textContent(),'Bonjour');
+  }finally{await page.close()}
 });
 
 const positioned = `<style>body {margin:0;height:5000px;overflow-anchor:none} p {position:absolute;margin:0;left:10px;font:20px/20px monospace}</style>
@@ -406,7 +462,7 @@ test('an old injected object cannot prevent the new engine from loading / Ста
     });
     await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
     await command('start');await settled(page);
-    assert.equal((await command('status')).version,'1.0.7');assert.equal(calls.length,1);
+    assert.equal((await command('status')).version,'1.0.8');assert.equal(calls.length,1);
     await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
     assert.equal(await page.evaluate(()=>__listeners.length),2);
   }finally{await page.close()}

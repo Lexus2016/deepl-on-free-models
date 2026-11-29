@@ -18,6 +18,16 @@ enum TokenRestorer {
         let token: String
     }
 
+    /// IDs, addresses and numeric cells need no translation; prose still does.
+    /// Назви моделей, адреси й числові комірки не перекладаємо; звичайний текст перекладаємо.
+    static func containsOnlyProtectedText(_ text: String) -> Bool {
+        var remainder = text
+        for match in matches(in: text).reversed() {
+            remainder.removeSubrange(match.range)
+        }
+        return !remainder.unicodeScalars.contains { CharacterSet.letters.contains($0) }
+    }
+
     /// Returns nil when the model changed the number of protected tokens:
     /// keeping a corrupted URL or model id is worse than asking for a retry.
     static func restore(source: String, translated: String) -> String? {

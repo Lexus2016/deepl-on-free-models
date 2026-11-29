@@ -1,3 +1,12 @@
+# Release 2.0.8 quota recovery / Відновлення після ліміту 2.0.8
+
+- Native technical-only fragments preserve exact runs and recovery counters without contacting a provider. Ordinary English/Ukrainian prose remains eligible for translation. / Суто технічні фрагменти зберігають текст і лічильники без запитів до сервісів; звичайний текст перекладається.
+- Public failures identify both provider names and safe categories; no keys, server URLs or response bodies are exposed. Retry-After is forwarded as finite nonnegative seconds. / Відкриті помилки пояснюють відмову обох сервісів без ключів, адрес серверів і тексту відповідей.
+- Rate-limit recovery is serial per page: up to three consecutive retries, minimum two seconds, default 15/30/60 seconds; waits over 90 seconds stop. Countdown stays on the page and popup. Scroll cannot bypass it. Stop/navigation cancel timers. / До трьох послідовних повторів із відліком; прокручування не обходить паузу, зупинка та перехід скасовують таймери.
+- Automatic/manual continuation preserves completed fragments; a different target language or Show original restores the page. / Продовження зберігає готові фрагменти; інша мова та повернення оригіналу відновлюють сторінку.
+- Local checks: 137 Swift tests, no skips/failures (installed Apple engine explicitly enabled); 45 browser tests, zero failures. Evidence: build/safari-rate-limit-fix/{swift-final.log,browser-final.log}. / Локально: 137 перевірок Swift без пропусків та помилок, 45 браузерних перевірок без помилок.
+- No live provider translation calls were made for testing. The user's production screenshot is evidence of the incident; synthetic transport/browser fixtures verify recovery. / Платні живі запити для тестування не виконувалися; відновлення перевірене локальними підставними відповідями, не повторним перекладом приватної сторінки користувача.
+
 # Release2.0.7 verification / Перевірка випуску2.0.7
 
 Current source: Safari1.0.7, Mac2.0.7/build20, iOS2.0.4/build18.

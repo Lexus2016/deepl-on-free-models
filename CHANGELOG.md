@@ -4,6 +4,18 @@ All notable changes to DeepL-oFM. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.8] (2026-11-29)
+
+- Preserve protected model IDs, URLs, email addresses and numeric cells without provider requests.
+- Safari pauses on short request limits, shows a countdown and retries at most three times; completed text is retained. Long quota waits stop without repeated requests.
+- Show safe error categories for both primary and backup providers. Continuing after an error keeps completed fragments.
+
+### Українською
+
+- Захищені назви моделей, адреси, електронна пошта й числові комірки зберігаються без звернень до сервісів.
+- Після короткого обмеження Safari показує очікування та робить до трьох повторів зі збереженням готового тексту. За довгого обмеження зайві повтори не виконуються.
+- Окремо показуються безпечні причини відмови основного та резервного сервісів. Продовження після помилки зберігає готові фрагменти.
+
 ## [2.0.7] (2026-11-29)
 
 ### macOS and iOS

@@ -42,6 +42,11 @@ struct SafariTranslationBridge {
                   supplied.joined() == text else { return ["error": "request"] }
             runs = supplied
         } else { runs = [text] }
+        if TokenRestorer.containsOnlyProtectedText(text) {
+            return ["text": text, "runs": runs, "preserved": true,
+                    "usingFallback": message["useFallback"] as? Bool ?? false,
+                    "fallbackRequests": message["fallbackRequests"] as? Int ?? 0]
+        }
         // Apple attempts do not increment or reset the provider recovery counter.
         // Спроби Apple не збільшують і не скидають лічильник відновлення сервісів.
         do {
@@ -63,6 +68,8 @@ struct SafariTranslationBridge {
         let routes: [Bool] = fallback == nil ? [false] : (startWithFallback ? [true, false] : [false, true, false])
         var lastError: Error = TranslationError.emptyModel
         var lastUsedFallback = false
+        var routeErrors: [Bool: String] = [:]
+        var retryAfter: TimeInterval?
         for useFallback in routes {
             if Task.isCancelled { return ["error": "cancelled"] }
             let config = useFallback ? fallback! : configuration.backend
@@ -81,9 +88,22 @@ struct SafariTranslationBridge {
             } catch {
                 lastError = error
                 if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled { return ["error": "cancelled"] }
+                routeErrors[useFallback] = Self.errorCode(for: error)
+                if let error = error as? TranslationError, case .rateLimited(let delay) = error,
+                   let delay, delay.isFinite, delay >= 0 {
+                    retryAfter = max(retryAfter ?? 0, delay)
+                }
             }
         }
         var result: [String: Any] = ["error": Self.errorCode(for: lastError)]
+        // Categories and public provider names only; never include response bodies.
+        // Лише категорії й відкриті назви сервісів; без тексту їхніх відповідей.
+        result["providerErrors"] = [false, true].compactMap { isFallback -> [String: String]? in
+            guard let error = routeErrors[isFallback] else { return nil }
+            return ["provider": isFallback ? (configuration.fallbackProviderTitle ?? "Backup") : configuration.provider.title,
+                    "error": error]
+        }
+        if let retryAfter { result["retryAfter"] = retryAfter }
         if fallback != nil || message["useFallback"] as? Bool == true {
             result["usingFallback"] = lastUsedFallback
             result["fallbackRequests"] = lastUsedFallback ? count : 0

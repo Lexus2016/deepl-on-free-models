@@ -2,6 +2,15 @@ import XCTest
 @testable import HyMT
 
 final class TokenRestorerTests: XCTestCase {
+    func testProtectedOnlyCellsDoNotNeedTranslationButProseDoes() {
+        for text in ["openai/gpt-4o", " gpt-oss-120b ($0.25) ", "https://example.com", "admin@example.com", "`GROQ_API_KEY`", "1,234.50", "qwen/qwen3.7-flash — 128000"] {
+            XCTAssertTrue(TokenRestorer.containsOnlyProtectedText(text), text)
+        }
+        for text in ["Read/Write", "Yes/No", "Read openai/gpt-4o", "128K context", "Прочитайте gpt-4o", "Cloud providers"] {
+            XCTAssertFalse(TokenRestorer.containsOnlyProtectedText(text), text)
+        }
+    }
+
     func testRestoresURL() {
         let source = "Groq (ключ: console.groq.com/keys):"
         let translated = "Groq (key: console.grole.com/keys)"

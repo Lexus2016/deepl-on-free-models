@@ -3,6 +3,24 @@ import XCTest
 @testable import HyMT
 
 final class SafariTranslationBridgeTests: XCTestCase {
+    func testTechnicalAndNumericCellsPreserveRunsWithoutAnyProviderRequest() async {
+        let configuration = configuration
+        let session = URLSessionConfiguration.ephemeral
+        session.protocolClasses = [SafariTranslationURLProtocol.self]
+        let bridge = SafariTranslationBridge(loadConfiguration: { configuration }, service: TranslationService(session: URLSession(configuration: session)))
+        SafariTranslationURLProtocol.resetRequests()
+        let runs = [" openai/", "gpt-4o", " ($0.25) "]
+        let result = await bridge.handle(["operation": "translate", "text": runs.joined(), "runs": runs,
+                                          "target": "uk", "useFallback": true, "fallbackRequests": 19])
+        XCTAssertEqual(result["runs"] as? [String], runs)
+        XCTAssertEqual(result["preserved"] as? Bool, true)
+        XCTAssertEqual(result["usingFallback"] as? Bool, true)
+        XCTAssertEqual(result["fallbackRequests"] as? Int, 19)
+        let number = await bridge.handle(["operation": "translate", "text": "$123.45", "target": "uk"])
+        XCTAssertEqual(number["text"] as? String, "$123.45")
+        XCTAssertTrue(SafariTranslationURLProtocol.recordedPaths.isEmpty)
+    }
+
     private var configuration: IOSTranslationConfiguration {
         IOSTranslationConfiguration(
             provider: .custom, baseURL: "http://127.0.0.1:54321/v1", model: "test",
@@ -81,7 +99,7 @@ final class SafariTranslationBridgeTests: XCTestCase {
             )
             let result = await bridge.handle(["operation": "translate", "text": "Bonjour.", "target": "en"])
             XCTAssertEqual(result["error"] as? String, expected)
-            XCTAssertEqual(result.count, 1)
+            XCTAssertTrue(Set(result.keys).isSubset(of: ["error", "providerErrors", "retryAfter"]))
         }
         XCTAssertEqual(SafariTranslationBridge.errorCode(for: TranslationError.degenerateResponse), "translation")
         XCTAssertEqual(SafariTranslationBridge.errorCode(for: TranslationError.emptyResponse), "translation")
@@ -249,6 +267,11 @@ final class SafariTranslationBridgeTests: XCTestCase {
         SafariTranslationURLProtocol.resetRequests()
         let failed = await bridge.handle(["operation": "translate", "text": "Bonjour.", "target": "en"])
         XCTAssertEqual(failed["error"] as? String, "rateLimited")
+        XCTAssertEqual(failed["retryAfter"] as? Double, 7)
+        let errors = failed["providerErrors"] as? [[String: String]]
+        XCTAssertEqual(errors?.map { $0["error"] }, ["rateLimited", "connection"])
+        XCTAssertFalse(String(describing: errors).contains("127.0.0.1"))
+        XCTAssertFalse(String(describing: errors).contains("unit-test-not-a-real-key"))
         XCTAssertEqual(SafariTranslationURLProtocol.recordedPaths, ["/failure/429/v1/chat/completions", "/failure/503/v1/chat/completions", "/failure/429/v1/chat/completions"])
         for count: Any in [-1, 21, "20"] {
             let invalid = await bridge.handle(["operation": "translate", "text": "Bonjour.", "target": "en", "fallbackRequests": count])
@@ -275,7 +298,7 @@ private final class SafariTranslationURLProtocol: URLProtocol {
         }
         if let url = request.url, url.path.hasPrefix("/failure/"),
            let code = Int(url.pathComponents[2]) {
-            let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil)!
+            let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: code == 429 ? ["Retry-After": "7"] : nil)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocolDidFinishLoading(self)
             return

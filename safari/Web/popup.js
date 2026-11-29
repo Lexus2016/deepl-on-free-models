@@ -5,7 +5,8 @@ const strings = {
     setup: "Open DeepL-oFM and configure your provider first.", native: "Open DeepL-oFM once, then reopen this extension.",
     page: "Open a regular website in Safari to translate it.", idle: "Ready when you are.", running: "Translating: {n} of {total}",
     done: "Translated: {n}. Scroll to translate more.", stopped: "Stopped. You can show the original or start again.", empty: "No readable text in this area. Scroll to continue.",
-    fallback: "Backup provider", local: "Apple on device",
+    fallback: "Backup provider", local: "Apple on device", waiting: "Request limit reached. Continuing in {seconds}s (attempt {attempt} of 3).",
+    reason_rateLimited: "request limit", reason_translation: "translation could not be validated", reason_setup: "check settings", reason_connection: "connection unavailable",
     localNotice: "Installed Apple languages are tried on this device first. If unavailable, this provider receives the visible text plus a 20% margin and sentence context. New text translates as you scroll. Input fields and passwords are skipped.",
     storage: "Could not save the language. Choose it again.",
     failed: " Could not translate: {failed} fragments.", rateLimited: "The provider request limit was reached. Wait and start again.", connection: "The provider is unavailable. Check the connection and start again.",
@@ -17,7 +18,8 @@ const strings = {
     setup: "Спочатку відкрийте DeepL-oFM і налаштуйте сервіс перекладу.", native: "Відкрийте DeepL-oFM один раз, потім знову відкрийте розширення.",
     page: "Для перекладу відкрийте звичайну вебсторінку в Safari.", idle: "Можна починати.", running: "Перекладаю: {n} із {total}",
     done: "Перекладено: {n}. Прокручуйте для продовження.", stopped: "Зупинено. Можна повернути оригінал або почати знову.", empty: "У цій області немає тексту для перекладу. Прокручуйте далі.",
-    fallback: "Резервний сервіс", local: "Apple на пристрої",
+    fallback: "Резервний сервіс", local: "Apple на пристрої", waiting: "Ліміт запитів. Продовжу через {seconds} с (спроба {attempt} із 3).",
+    reason_rateLimited: "ліміт запитів", reason_translation: "не вдалося перевірити переклад", reason_setup: "перевірте налаштування", reason_connection: "немає з’єднання",
     localNotice: "Спочатку пробуємо встановлені мови Apple на пристрої. Якщо вони недоступні, цей сервіс отримує видимий текст із запасом 20% і контекстом речення. Новий текст перекладається під час прокручування. Поля введення та паролі пропускаються.",
     storage: "Не вдалося зберегти мову. Виберіть її ще раз.",
     failed: " Не вдалося перекласти фрагментів: {failed}.", rateLimited: "Сервіс обмежив кількість запитів. Зачекайте й запустіть переклад знову.", connection: "Сервіс недоступний. Перевірте з’єднання й запустіть переклад знову.",
@@ -42,8 +44,12 @@ function render(state) {
   elements.stop.hidden = !running;
   elements.restore.hidden = !state.hasTranslation;
   let text = t(state.phase === "error" ? state.error : state.phase);
-  text = text.replace("{n}", state.completed).replace("{total}", state.total);
-  elements.status.textContent = text + (state.failed ? t("failed").replace("{failed}", state.failed) : "") + (state.skipped ? t("skipped") : "");
+  text = text.replace("{n}", state.completed).replace("{total}", state.total)
+    .replace("{seconds}", Math.max(0, Math.ceil((state.retryAt - Date.now()) / 1000))).replace("{attempt}", state.retryAttempt);
+  const reasons = ["error", "waiting"].includes(state.phase) && Array.isArray(state.providerErrors)
+    ? state.providerErrors.filter(route=>typeof route?.provider==="string" && typeof route?.error==="string").slice(0,2)
+      .map(route=>` ${route.provider}: ${t("reason_"+route.error)}.`).join("") : "";
+  elements.status.textContent = text + (state.failed ? t("failed").replace("{failed}", state.failed) : "") + (state.skipped ? t("skipped") : "") + reasons;
 }
 async function page(operation) {
   return browser.tabs.sendMessage(tabId, {type: "page-v2", operation, target: elements.target.value, language});

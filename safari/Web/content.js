@@ -1,11 +1,11 @@
 /* Reversible, viewport-driven translation in Safari's isolated extension world.
    Зворотний переклад області екрана в ізольованому середовищі Safari. */
 (() => {
-  const version = "1.0.7";
+  const version = "1.0.8";
   if (globalThis.__deepLOFMPage?.version === version) return;
   globalThis.__deepLOFMPage?.dispose?.();
   const excluded = "script,style,noscript,textarea,input:not([type=button],[type=submit],[type=reset]),select,option,pre,code,kbd,samp,svg,math,iframe,canvas,video,audio,object,embed,[contenteditable]:not([contenteditable='false']),[translate='no'],[aria-hidden='true'],.notranslate,template";
-  let generation = 0, timer = null, observer = null, positionTimer = null, target, pageURL, indicator = null, indicatorText = null, indicatorMeter = null;
+  let generation = 0, timer = null, observer = null, positionTimer = null, retryTimer = null, countdownTimer = null, target, pageURL, indicator = null, indicatorText = null, indicatorMeter = null;
   let interfaceLanguage = navigator.language.startsWith("uk") ? "uk" : "en", positionKey = "", dirty = false;
   const scrollers = new Set();
   let records = new Map();
@@ -15,7 +15,7 @@
     observer.observe(root, {subtree: true, childList: true, characterData: true, attributes: true});
     observedRoots.add(root);
   }
-  const initialState = () => ({phase: "idle", active: false, local: false, usingFallback: false, fallbackRequests: 0, fallbackProvider: "", completed: 0, total: 0, skipped: 0, failed: 0, error: null, block: {completed: 0, total: 0, failed: 0}});
+  const initialState = () => ({phase: "idle", active: false, local: false, usingFallback: false, fallbackRequests: 0, fallbackProvider: "", completed: 0, total: 0, skipped: 0, failed: 0, error: null, providerErrors: [], retryAttempt: 0, retryAt: 0, block: {completed: 0, total: 0, failed: 0}});
   let state = initialState();
   const status = () => ({...state, version, hasTranslation: [...records.values()].some(record => record.parts.some(part => part.translated !== null))});
   globalThis.__deepLOFMPage = {status, version, dispose() {
@@ -46,7 +46,11 @@
     }
     const uk = interfaceLanguage === "uk", {completed, total, failed} = state.block;
     let text;
-    if (state.phase === "error") {
+    if (state.phase === "waiting") {
+      const seconds = Math.max(0, Math.ceil((state.retryAt - Date.now()) / 1000));
+      text = uk ? `Ліміт запитів. Продовжу через ${seconds} с. Спроба ${state.retryAttempt} із 3.`
+        : `Request limit reached. Continuing in ${seconds}s. Attempt ${state.retryAttempt} of 3.`;
+    } else if (state.phase === "error") {
       const errors = uk
         ? {rateLimited: "Досягнуто ліміту сервісу. Зачекайте й запустіть переклад знову.", setup: "Перевірте налаштування сервісу в DeepL-oFM.", connection: "Немає з’єднання із сервісом перекладу."}
         : {rateLimited: "Provider limit reached. Wait and start again.", setup: "Check provider settings in DeepL-oFM.", connection: "Cannot connect to the translation provider."};
@@ -60,6 +64,11 @@
     if (state.local) text += uk ? " Переклад Apple на пристрої." : " Apple translation on device.";
     else if (state.usingFallback) text += (uk ? " Резервний сервіс" : " Backup provider") + (state.fallbackProvider ? ": " + state.fallbackProvider : "") + ".";
     if (failed) text += uk ? ` Не вдалося: ${failed}.` : ` Failed: ${failed}.`;
+    if (["error", "waiting"].includes(state.phase)) {
+      const reasons = uk ? {rateLimited: "ліміт запитів", translation: "не вдалося перевірити переклад", setup: "перевірте налаштування", connection: "немає з’єднання"}
+        : {rateLimited: "request limit", translation: "translation could not be validated", setup: "check settings", connection: "connection unavailable"};
+      for (const route of state.providerErrors) text += ` ${route.provider}: ${reasons[route.error] || (uk ? "помилка сервісу" : "provider error")}.`;
+    }
     if (indicatorText.textContent !== text) indicatorText.textContent = text;
     if (indicator.getAttribute("aria-label") !== text) indicator.setAttribute("aria-label", text);
     indicatorMeter.max = Math.max(1, total); indicatorMeter.value = completed;
@@ -126,6 +135,8 @@
 
   function disconnect() {
     clearTimeout(timer); timer = null;
+    clearTimeout(retryTimer); retryTimer = null;
+    clearInterval(countdownTimer); countdownTimer = null;
     observer?.disconnect(); observer = null; observedRoots = new WeakSet();
     clearInterval(positionTimer); positionTimer = null; scrollers.clear();
     document.removeEventListener("scroll", schedule, true);
@@ -138,7 +149,7 @@
   function stop(phase = "stopped", error = null) {
     generation += 1;
     disconnect();
-    state.active = false; state.phase = phase; state.error = error; dirty = false; paint();
+    state.active = false; state.phase = phase; state.error = error; state.retryAt = 0; dirty = false; paint();
   }
   function navigationChanged() { if (state.active) stop(); }
   addEventListener("popstate", navigationChanged);
@@ -270,11 +281,30 @@
   function schedule() {
     if (!state.active) return;
     dirty = true; paint();
+    if (state.phase === "waiting") return;
     if (timer !== null) return;
     timer = setTimeout(() => { timer = null; void pump(); }, 100);
   }
+  function pauseForLimit(response) {
+    const supplied = response.retryAfter;
+    const delay = typeof supplied === "number" && Number.isFinite(supplied) && supplied >= 0
+      ? Math.max(2, supplied) : 15 * 2 ** state.retryAttempt;
+    // Bound interactive waits and retries; a daily quota needs user attention.
+    // Обмежуємо очікування й повтори; денний ліміт потребує уваги користувача.
+    if (state.retryAttempt >= 3 || delay > 90) return false;
+    clearTimeout(timer); timer = null;
+    state.retryAttempt += 1; state.retryAt = Date.now() + delay * 1000;
+    state.phase = "waiting"; paint();
+    countdownTimer = setInterval(paint, 250);
+    retryTimer = setTimeout(() => {
+      retryTimer = null; clearInterval(countdownTimer); countdownTimer = null;
+      if (!state.active || location.href !== pageURL) { stop(); return; }
+      state.phase = "done"; state.retryAt = 0; void pump();
+    }, delay * 1000);
+    return true;
+  }
   async function pump() {
-    if (!state.active || state.phase === "running") return;
+    if (!state.active || ["running", "waiting"].includes(state.phase)) return;
     if (location.href !== pageURL) { stop(); return; }
     const run = generation;
     state.phase = "running"; dirty = false;
@@ -295,19 +325,29 @@
         if (run !== generation) return;
         if (location.href !== pageURL) { stop(); return; }
         if (Number.isInteger(response?.fallbackRequests)) state.fallbackRequests = Math.max(0, Math.min(20, response.fallbackRequests));
-        state.local = response?.local === true;
-        if (typeof response?.usingFallback === "boolean") { state.usingFallback = response.usingFallback; state.fallbackProvider = response.usingFallback ? (response.provider || "") : ""; }
+        if (response?.preserved !== true) {
+          state.local = response?.local === true;
+          if (typeof response?.usingFallback === "boolean") { state.usingFallback = response.usingFallback; state.fallbackProvider = response.usingFallback ? (response.provider || "") : ""; }
+        }
         const translatedRuns = group.items.length === 1 && typeof response?.text === "string"
           ? [source.match(/^\s*/)[0] + response.text.trim() + source.match(/\s*$/)[0]] : response?.runs;
         const valid = Array.isArray(translatedRuns) && translatedRuns.length === group.items.length &&
           translatedRuns.every((text, index) => typeof text === "string" && text.length <= Math.max(64, group.items[index].piece.original.length * 8) &&
             (!/[\p{L}\p{N}]/u.test(group.items[index].piece.original) || /[\p{L}\p{N}]/u.test(text))) && translatedRuns.join("").trim();
         if (!response || response.error || !valid) {
-          state.failed += 1; for (const {piece} of group.items) piece.failed = true; state.block.failed += 1; paint();
           const error = response?.error || "translation";
+          state.providerErrors = Array.isArray(response?.providerErrors) ? response.providerErrors.filter(route => typeof route?.provider === "string" && typeof route?.error === "string").slice(0, 2) : [];
+          if (error === "rateLimited" && pauseForLimit(response)) {
+            for (const {piece} of group.items) piece.attempted = false;
+            state.total -= 1;
+            return;
+          }
+          state.failed += 1; for (const {piece} of group.items) piece.failed = true; state.block.failed += 1; paint();
           if (error !== "translation" && error !== "request") { stop("error", error); return; }
           continue;
         }
+        state.providerErrors = [];
+        if (response?.preserved !== true) state.retryAttempt = 0;
         if (eligible(group)) {
           for (let index = 0; index < group.items.length; index++) {
             const {piece} = group.items[index];
@@ -333,7 +373,15 @@
     } catch { if (run === generation) stop("error", "native"); }
   }
   function start(language, uiLanguage) {
-    restore(); target = language; pageURL = location.href; state.active = true;
+    const resume = state.phase === "error" && target === language && pageURL === location.href;
+    if (resume) {
+      disconnect(); state.total = Math.max(state.completed, state.total - state.failed);
+      state.failed = 0; state.error = null; state.providerErrors = []; state.retryAttempt = 0; state.phase = "done";
+      for (const record of records.values()) for (const piece of record.parts) {
+        if (piece.failed) { piece.failed = false; piece.attempted = false; }
+      }
+    } else restore();
+    target = language; pageURL = location.href; state.active = true;
     if (["uk", "en"].includes(uiLanguage)) interfaceLanguage = uiLanguage;
     observer = new MutationObserver(changes => {
       if (changes.some(change => !indicator?.contains(change.target) &&
