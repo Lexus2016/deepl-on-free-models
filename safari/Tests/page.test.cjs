@@ -349,9 +349,14 @@ test('wheel scrolling discovers untouched text and progress follows the current 
     assert.match(await badge.getAttribute('aria-label'),/1 із 1/);
     await page.mouse.move(400,400);await page.mouse.wheel(0,1100);
     await page.waitForFunction(()=>document.querySelector('#next').textContent==='BONJOUR SUIVANT');
+    await settled(page);
     // Scroll events can schedule another scan after the translation phase is done.
     // Події прокручування можуть запланувати перевірку вже після завершення перекладу.
-    await page.waitForFunction(()=>/1 із 1/.test(document.querySelector('[data-deepl-ofm-progress]')?.getAttribute('aria-label')||''),null,{timeout:5000});
+    await page.waitForFunction(()=>{
+      const badges=document.querySelectorAll('[data-deepl-ofm-progress]');
+      return badges.length===1 && __deepLOFMPage.status().phase==='done' &&
+        /^Ця область: 1 із 1(?:\.|$)/.test(badges[0].getAttribute('aria-label')||'');
+    },null,{timeout:5000});
     assert.equal(calls.length,2);
     await command('restore');assert.equal(await badge.count(),0);
   }finally{await page.close()}
