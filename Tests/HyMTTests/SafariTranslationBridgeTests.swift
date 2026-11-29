@@ -18,6 +18,11 @@ final class SafariTranslationBridgeTests: XCTestCase {
         XCTAssertEqual(result["fallbackRequests"] as? Int, 19)
         let number = await bridge.handle(["operation": "translate", "text": "$123.45", "target": "uk"])
         XCTAssertEqual(number["text"] as? String, "$123.45")
+        for count in [-1, 21] {
+            let invalid = await bridge.handle(["operation": "translate", "text": "openai/gpt-4o", "target": "uk", "fallbackRequests": count])
+            XCTAssertEqual(invalid["error"] as? String, "request")
+            XCTAssertNil(invalid["preserved"])
+        }
         XCTAssertTrue(SafariTranslationURLProtocol.recordedPaths.isEmpty)
     }
 

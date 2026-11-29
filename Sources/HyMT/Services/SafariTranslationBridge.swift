@@ -11,6 +11,7 @@ struct SafariTranslationBridge {
             return ["error": "setup"]
         }
         let language = configuration.interfaceLanguage
+        let fallbackTitle = configuration.fallbackProviderTitle ?? "Backup"
         guard let operation = message["operation"] as? String else {
             return ["error": "request"]
         }
@@ -22,7 +23,7 @@ struct SafariTranslationBridge {
                 "target": configuration.target.code,
                 "language": language.resolved.rawValue,
                 "ready": Self.ready(configuration.backend) || configuration.availableFallback != nil || (configuration.preferLocalTranslation == true && AppleTranslationEngine.isSupported),
-                "fallbackProvider": configuration.availableFallback == nil ? "" : (configuration.fallbackProviderTitle ?? ""),
+                "fallbackProvider": configuration.availableFallback == nil ? "" : fallbackTitle,
                 "languages": languages.map { ["code": $0.code, "name": $0.displayName(in: language)] }
             ]
         }
@@ -84,7 +85,7 @@ struct SafariTranslationBridge {
                 else { translatedRuns = [try await translated(text, target: target, config: remoteConfig).text] }
                 return ["text": translatedRuns.joined(), "runs": translatedRuns, "local": false, "usingFallback": useFallback,
                         "fallbackRequests": useFallback ? count : 0,
-                        "provider": useFallback ? (configuration.fallbackProviderTitle ?? "") : configuration.provider.title]
+                        "provider": useFallback ? fallbackTitle : configuration.provider.title]
             } catch {
                 lastError = error
                 if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled { return ["error": "cancelled"] }
@@ -100,14 +101,14 @@ struct SafariTranslationBridge {
         // Лише категорії й відкриті назви сервісів; без тексту їхніх відповідей.
         result["providerErrors"] = [false, true].compactMap { isFallback -> [String: String]? in
             guard let error = routeErrors[isFallback] else { return nil }
-            return ["provider": isFallback ? (configuration.fallbackProviderTitle ?? "Backup") : configuration.provider.title,
+            return ["provider": isFallback ? fallbackTitle : configuration.provider.title,
                     "error": error]
         }
         if let retryAfter { result["retryAfter"] = retryAfter }
         if fallback != nil || message["useFallback"] as? Bool == true {
             result["usingFallback"] = lastUsedFallback
             result["fallbackRequests"] = lastUsedFallback ? count : 0
-            result["provider"] = lastUsedFallback ? (configuration.fallbackProviderTitle ?? "") : configuration.provider.title
+            result["provider"] = lastUsedFallback ? fallbackTitle : configuration.provider.title
         }
         return result
     }

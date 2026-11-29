@@ -23,6 +23,11 @@ enum TokenRestorer {
     static func containsOnlyProtectedText(_ text: String) -> Bool {
         var remainder = text
         for match in matches(in: text).reversed() {
+            // A slash and hyphen alone may still be prose, e.g. high/low-risk.
+            // Скісна риска й дефіс самі по собі не роблять фразу технічною назвою.
+            guard match.token.hasPrefix("`") || match.token.contains("@") || match.token.contains(".")
+                || match.token.hasPrefix("http://") || match.token.hasPrefix("https://")
+                || match.token.contains(where: \.isNumber) else { continue }
             remainder.removeSubrange(match.range)
         }
         return !remainder.unicodeScalars.contains { CharacterSet.letters.contains($0) }
