@@ -483,6 +483,9 @@ enum L10n {
     ]
 
     private static let russian: [String: String] = [
+        "Prefer local Apple translation": "Предпочитать локальный перевод Apple",
+        "Receiving selected text…": "Получаю выбранный текст…",
+        "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Использует установленные языки при автоматическом стиле и обычном тоне. В остальных случаях работает ваш сервис. Без автоматической загрузки языков.",
         "Could not open DeepL-oFM.": "Не удалось открыть DeepL-oFM.",
         "Quit DeepL-oFM if it is running, then try again.": "Если DeepL-oFM уже работает, завершите его и попробуйте ещё раз.",
         "More actions": "Другие действия",
@@ -820,6 +823,9 @@ enum L10n {
 
 
     private static let german: [String: String] = [
+        "Prefer local Apple translation": "Lokale Apple-Übersetzung bevorzugen",
+        "Receiving selected text…": "Ausgewählten Text empfangen…",
+        "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Verwendet installierte Sprachen bei automatischem Stil und Standardton. Andernfalls wird Ihr Anbieter verwendet. Keine automatischen Downloads.",
         "Could not open DeepL-oFM.": "DeepL-oFM konnte nicht geöffnet werden.",
         "Quit DeepL-oFM if it is running, then try again.": "Beende DeepL-oFM, falls es läuft, und versuche es erneut.",
         "More actions": "Weitere Aktionen",
@@ -1135,6 +1141,9 @@ enum L10n {
     ]
 
     private static let french: [String: String] = [
+        "Prefer local Apple translation": "Privilégier la traduction locale Apple",
+        "Receiving selected text…": "Réception du texte sélectionné…",
+        "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Utilise les langues installées avec le style automatique et le ton par défaut. Sinon, utilise votre fournisseur. Aucun téléchargement automatique.",
         "Could not open DeepL-oFM.": "Impossible d’ouvrir DeepL-oFM.",
         "Quit DeepL-oFM if it is running, then try again.": "Quittez DeepL-oFM s’il est ouvert, puis réessayez.",
         "More actions": "Autres actions",
@@ -1450,6 +1459,9 @@ enum L10n {
     ]
 
     private static let spanish: [String: String] = [
+        "Prefer local Apple translation": "Preferir la traducción local de Apple",
+        "Receiving selected text…": "Recibiendo el texto seleccionado…",
+        "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Usa los idiomas instalados con el estilo automático y el tono predeterminado. En los demás casos usa tu proveedor. Sin descargas automáticas.",
         "Could not open DeepL-oFM.": "No se pudo abrir DeepL-oFM.",
         "Quit DeepL-oFM if it is running, then try again.": "Cierra DeepL-oFM si está abierto y vuelve a intentarlo.",
         "More actions": "Más acciones",
@@ -1765,6 +1777,9 @@ enum L10n {
     ]
 
     private static let polish: [String: String] = [
+        "Prefer local Apple translation": "Preferuj lokalne tłumaczenie Apple",
+        "Receiving selected text…": "Odbieranie zaznaczonego tekstu…",
+        "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Używa zainstalowanych języków przy automatycznym stylu i domyślnym tonie. W pozostałych przypadkach korzysta z wybranej usługi. Bez automatycznego pobierania.",
         "Could not open DeepL-oFM.": "Nie udało się otworzyć DeepL-oFM.",
         "Quit DeepL-oFM if it is running, then try again.": "Jeśli DeepL-oFM jest otwarty, zamknij go i spróbuj ponownie.",
         "More actions": "Więcej działań",
@@ -2080,6 +2095,9 @@ enum L10n {
     ]
 
     private static let portuguese: [String: String] = [
+        "Prefer local Apple translation": "Preferir a tradução local da Apple",
+        "Receiving selected text…": "A receber o texto selecionado…",
+        "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Utiliza os idiomas instalados com estilo automático e tom predefinido. Caso contrário, utiliza o seu fornecedor. Sem transferências automáticas.",
         "Could not open DeepL-oFM.": "Não foi possível abrir o DeepL-oFM.",
         "Quit DeepL-oFM if it is running, then try again.": "Se o DeepL-oFM estiver aberto, feche-o e tente novamente.",
         "More actions": "Mais ações",
@@ -2395,6 +2413,9 @@ enum L10n {
     ]
 
     private static let italian: [String: String] = [
+        "Prefer local Apple translation": "Preferisci la traduzione locale Apple",
+        "Receiving selected text…": "Ricezione del testo selezionato…",
+        "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Usa le lingue installate con lo stile automatico e il tono predefinito. Negli altri casi usa il tuo fornitore. Nessun download automatico.",
         "Could not open DeepL-oFM.": "Impossibile aprire DeepL-oFM.",
         "Quit DeepL-oFM if it is running, then try again.": "Se DeepL-oFM è aperto, chiudilo e riprova.",
         "More actions": "Altre azioni",
