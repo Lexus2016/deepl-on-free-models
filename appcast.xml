@@ -4,6 +4,20 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>DeepL-oFM</title>
         <item>
+            <title>2.0.7</title>
+            <pubDate>Sun, 29 Nov 2026 11:14:43 +0100</pubDate>
+            <link>https://github.com/Lexus2016/deepl-on-free-models</link>
+            <sparkle:version>20</sparkle:version>
+            <sparkle:shortVersionString>2.0.7</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[Safari translation now follows scrolling, remembers the target language and preserves links and emphasis with contextual text. Installed Apple languages can translate locally on macOS26+; configured services handle unavailable language pairs. The Mac installer includes the Safari extension.
+
+Safari перекладає під час прокручування, запам’ятовує мову та зберігає посилання й виділення через контекстний текст. Встановлені мови Apple можуть перекладати локально на macOS26+; недоступні мовні пари обробляють налаштовані сервіси. Інсталятор Mac містить розширення Safari.
+]]></description>
+            <enclosure url="https://github.com/Lexus2016/deepl-on-free-models/releases/download/v2.0.7/DeepL-oFM-2.0.7.dmg" length="5191263" type="application/octet-stream" sparkle:edSignature="cWPeBPfKlXJOgHYutbFEYMfer4Nd+UQHJ66NmonGtTMwLBfXXxHApfIgOXHGk0G5xOgEMJgEJGpqyYMBQ2b0Ag=="/>
+        </item>
+        <item>
             <title>2.0.6</title>
             <pubDate>Tue, 24 Nov 2026 14:14:55 GMT</pubDate>
             <link>https://github.com/Lexus2016/deepl-on-free-models</link>
@@ -221,6 +235,6 @@ If you are on 1.0.6, this is the first update delivered through Sparkle.
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: 3Di8Gjdel/ZtnaHLKfr3bAZz23d0aYeqPmnSJcVGwuuY0Gf/56gQyXWMYBvE5Ze1SLVPFzHPdRKK0cl/fHW2BA==
-length: 18631
+edSignature: 0IjWirHtFiRwA0dSsWXeNV5sb6JpfhqrpQVGgQa/j7o44e4/RFQ81hlnt9LZoJPMlrlIiCfMFzTSGc47YRKJBA==
+length: 20262
 -->
