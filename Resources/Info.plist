@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0.6</string>
+	<string>2.0.7</string>
 	<key>CFBundleVersion</key>
-	<string>19</string>
+	<string>20</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
@@ -30,6 +30,8 @@
 	<string>DeepL-oFM — local translation powered by Hy-MT2 7B</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>SystemTranslationKeychainAccessGroup</key>
+	<string>$(AppIdentifierPrefix)ua.admin.hymt.ios.translation</string>
 	<key>NSServices</key>
 	<array>
 		<dict>

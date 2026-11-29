@@ -439,7 +439,7 @@ extension AppState {
 
         translationTask = Task { [weak self] in
             guard let self else { return }
-            let result: (text: String, warnings: Int, duration: Int)
+            let result: (text: String, warnings: Int, duration: Int, localEngine: String?)
             var engine = primaryEngine
 
             do {
@@ -454,6 +454,7 @@ extension AppState {
                     source: source
                 )
             } catch is CancellationError {
+                if self.currentGeneration == generation && !Task.isCancelled { self.isTranslating = false }
                 return
             } catch {
                 guard self.currentGeneration == generation, !Task.isCancelled else { return }
@@ -478,6 +479,7 @@ extension AppState {
                         )
                         engine = fallbackEngine ?? engine
                     } catch is CancellationError {
+                        if self.currentGeneration == generation && !Task.isCancelled { self.isTranslating = false }
                         return
                     } catch {
                         guard self.currentGeneration == generation, !Task.isCancelled else { return }
@@ -523,7 +525,7 @@ extension AppState {
                     targetCode: target.code,
                     style: style,
                     tone: tone,
-                    engine: engine,
+                    engine: result.localEngine ?? engine,
                     durationMs: duration
                 ))
             }
@@ -539,7 +541,7 @@ extension AppState {
         generation: UUID,
         retryRateLimit: Bool,
         source: Language
-    ) async throws -> (text: String, warnings: Int, duration: Int) {
+    ) async throws -> (text: String, warnings: Int, duration: Int, localEngine: String?) {
         let started = Date()
         let stream = translator.stream(
             text: text,
@@ -552,11 +554,14 @@ extension AppState {
         )
         var buffer = ""
         var warnings = 0
+        var localEngine: String?
         for try await event in stream {
             if Task.isCancelled || currentGeneration != generation {
                 throw CancellationError()
             }
             switch event {
+            case .engine(let title):
+                localEngine = title
             case .chunk(let piece):
                 buffer += piece
             case .stats(let tps):
@@ -574,7 +579,8 @@ extension AppState {
         return (
             OutputSanitizer.clean(buffer),
             warnings,
-            Int(Date().timeIntervalSince(started) * 1000)
+            Int(Date().timeIntervalSince(started) * 1000),
+            localEngine
         )
     }
 

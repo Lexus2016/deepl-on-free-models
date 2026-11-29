@@ -6,19 +6,57 @@ struct InlineTranslationView: View {
     var onTranslationStarted: () -> Void = {}
     var onReplace: ((String) -> Void)?
     let configuration: IOSTranslationConfiguration?
-    @StateObject private var model = TranslationModel()
-    @State private var targetCode = "en"
+    let automaticallyTranslate: Bool
+    @StateObject private var model: TranslationModel
+    @State private var targetCode: String
     @State private var copied = false
+    @State private var appliedInput: Input?
+    @State private var startedAutomaticInput: Input?
+    @State private var inputWaitExpired: Bool
+
+    private struct Input: Hashable {
+        let source: String
+        let target: String
+        let automatic: Bool
+    }
+
+    init(sourceText: String, onTranslationStarted: @escaping () -> Void = {},
+         onReplace: ((String) -> Void)? = nil, configuration: IOSTranslationConfiguration?,
+         automaticallyTranslate: Bool = false, model: TranslationModel? = nil) {
+        self.sourceText = sourceText
+        self.onTranslationStarted = onTranslationStarted
+        self.onReplace = onReplace
+        self.configuration = configuration
+        self.automaticallyTranslate = automaticallyTranslate
+        _model = StateObject(wrappedValue: model ?? TranslationModel())
+        // Initialize before observation: a later target assignment cancels the first request.
+        // Задаємо мову до спостереження: пізніше присвоєння скасовує перший переклад.
+        _targetCode = State(initialValue: configuration?.target.code ?? "en")
+        _inputWaitExpired = State(initialValue: !automaticallyTranslate)
+    }
+
+    private var input: Input { Input(source: sourceText, target: targetCode, automatic: automaticallyTranslate) }
 
     private var language: AppLanguage { configuration?.interfaceLanguage ?? .system }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text(sourceText)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .accessibilityIdentifier("shared-source-text")
+                if sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if inputWaitExpired {
+                        Text(L10n.t("No text received. If it does not appear, close this sheet, select the message text and choose Translate again.", language))
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("shared-missing-source")
+                    } else {
+                        ProgressView(L10n.t("Receiving selected text…", language))
+                            .accessibilityIdentifier("shared-waiting-source")
+                    }
+                } else {
+                    Text(sourceText)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("shared-source-text")
+                }
 
                 if let configuration {
                     LabeledContent(L10n.t("Provider", language), value: configuration.provider.title)
@@ -63,14 +101,27 @@ struct InlineTranslationView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
-        .onAppear {
-            targetCode = configuration?.target.code ?? "en"
-            updateSource()
-        }
-        .onChange(of: sourceText) { _, _ in updateSource() }
-        .onChange(of: targetCode) { _, _ in
-            copied = false
-            model.invalidateResult()
+        .task(id: input) {
+            let request = input
+            if appliedInput != request {
+                appliedInput = request
+                inputWaitExpired = !automaticallyTranslate
+                updateSource()
+            }
+            guard model.hasInput else {
+                if automaticallyTranslate {
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    inputWaitExpired = true
+                }
+                return
+            }
+            guard automaticallyTranslate, startedAutomaticInput != request, let configuration else { return }
+            // Coalesce delayed host updates; manual Translate/Stop wins over a pending start.
+            // Об’єднуємо відкладені зміни; ручний переклад або зупинка мають пріоритет.
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            guard !Task.isCancelled, startedAutomaticInput != request else { return }
+            translate(configuration)
         }
         .onDisappear { model.cancel() }
     }
@@ -105,6 +156,7 @@ struct InlineTranslationView: View {
     }
 
     private func translate(_ configuration: IOSTranslationConfiguration) {
+        startedAutomaticInput = input
         var request = configuration
         request.targetCode = targetCode
         copied = false

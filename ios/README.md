@@ -4,6 +4,28 @@ Translate text with a cloud provider or an OpenAI-compatible server on your
 network. Read the result as formatted text, plain text or Markdown. You can
 copy or share it from the result panel.
 
+## Installed Apple models / Встановлені моделі Apple
+
+On iOS 26+ the app can translate with installed Apple language models before
+contacting the selected provider. Enable **Prefer local Apple translation** in
+Settings (enabled by default). This applies to the main translator, Share sheet,
+default translation sheet and Safari. The shared desktop service also covers
+selected text and file units on macOS 26+. Automatic style and default tone use
+this route; explicit style/tone, Markdown and writing instructions stay with
+the configured provider. Missing models, unsupported pairs and engine errors
+use that provider. Nothing is downloaded automatically and provider credentials
+are preserved. On older systems the existing provider continues to work.
+
+На iOS26+ застосунок може спочатку перекладати встановленими моделями Apple.
+У налаштуваннях є перемикач **Спочатку локальний переклад Apple**, увімкнений
+типово. Він охоплює основний перекладач, меню поширення, системне вікно та
+Safari. Спільна настільна служба також працює з виділеним текстом і частинами
+файлів на macOS26+. Для цього потрібні автоматичний стиль і звичайний тон.
+Явний стиль, тон, Markdown та редагування тексту виконує вибраний сервіс. Він
+також працює, якщо встановленої мовної пари немає чи сталася помилка Apple.
+Мови автоматично не завантажуються; ключі й вибір сервісу зберігаються. Старіші
+системи продовжують використовувати налаштований сервіс.
+
 ## Set up translation
 
 1. Open **Settings** and choose your provider.
@@ -22,9 +44,14 @@ On iOS 18.4 or later, set up your provider in DeepL-oFM, then go to
 **Settings → Apps → Default Apps → Translation** and choose **DeepL-oFM**.
 Select text in an app such as Notes or Safari and choose **Translate**. The
 translation sheet uses your configured provider and sends the selected text
-when you tap **Translate** in the sheet. If iOS asks whether to pass the selected
+automatically after the selected text arrives. If iOS asks whether to pass the selected
 text to DeepL-oFM, tap **Continue** to open the sheet. You can copy the result
 or replace the original selection when the other app supports replacement.
+
+The sheet updates if iOS delivers the selected text after it opens, including
+when translating a message. If no text appears, close the sheet, select the
+message text and choose **Translate** again. Translation becomes available
+after nonempty text arrives; it starts automatically once and also handles text that arrives late.
 
 ## Translate text from the share sheet
 
@@ -40,7 +67,7 @@ message only offers **Copy**, use that and paste into DeepL-oFM.
 
 ## Build for the simulator
 
-Use Xcode 16.3 or later. The main app requires iOS 17 or later and the system
+Use Xcode26.4 or later. The main app requires iOS 17 or later and the system
 extension requires iOS 18.4 or later.
 
 ```bash
@@ -64,11 +91,12 @@ xcodebuild -project DeepL-oFM.xcodeproj -scheme DeepL-oFM \
 2. On the Mac, sign in under **Xcode → Settings → Apple Accounts** with an
    account that belongs to the Apple Developer team for this project.
 3. Open `ios/DeepL-oFM.xcodeproj`. Under **Signing & Capabilities**, select the
-   same team and enable **Automatically manage signing** for all three targets.
+   same team and enable **Automatically manage signing** for all four targets.
    Use `ua.admin.hymt.ios` for `DeepL-oFM`,
    `ua.admin.hymt.ios.translation-provider` for `TranslationProvider`, and
-   `ua.admin.hymt.ios.share-translation` for `ShareTranslation`. The main app
-   needs the **Translation** capability. All three targets use **Keychain
+   `ua.admin.hymt.ios.share-translation` for `ShareTranslation`, and
+   `ua.admin.hymt.ios.safari` for `SafariExtension`. The main app
+   needs the **Translation** capability. All four targets use **Keychain
    Sharing** with group `ua.admin.hymt.ios.translation` under the same team prefix.
 4. Choose the **DeepL-oFM** scheme and the connected device in Xcode. Press
    **Run** (`⌘R`) and register the device if Xcode asks. After the app opens,
@@ -82,7 +110,7 @@ use the same App ID prefix.
 ## TestFlight and App Store
 
 1. **Prepare the Apple account.** Use an active Apple Developer Program team.
-   Register the main app and both extension identifiers with the capabilities above.
+   Register the main app and all three extension identifiers with the capabilities above.
    In App Store Connect, create one iOS app record using `ua.admin.hymt.ios`.
    Both extensions are included in that app. [Create an app record](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/)
 2. **Clear the release requirements.** Use a public name and icon you are
@@ -93,7 +121,7 @@ use the same App ID prefix.
    data to a third party, including an AI service. Complete App Privacy answers
    based on the app and providers’ actual data handling. [App Review Guidelines §§ 4.1, 5.1.2, 5.2](https://developer.apple.com/app-store/review/guidelines/) · [App Privacy details](https://developer.apple.com/app-store/app-privacy-details/)
 3. **Upload a signed build.** Set matching version and build numbers for the app
-   and both extensions in `ios/project.yml`, regenerate the project, and increment the
+   and all three extensions in `ios/project.yml`, regenerate the project, and increment the
    build number for each new upload. In Xcode, select **Any iOS Device** and
    run **Product → Archive**. In Organizer, use **Distribute App → App Store
    Connect → Upload**. Build with an SDK Apple currently accepts.
@@ -123,9 +151,9 @@ use the same App ID prefix.
 2. На Mac відкрийте **Xcode → Settings → Apple Accounts** і увійдіть у
    свій обліковий запис Apple Developer. Відкрийте `ios/DeepL-oFM.xcodeproj`.
 3. У розділі **Signing & Capabilities** виберіть ту саму команду для
-   `DeepL-oFM`, `TranslationProvider` і `ShareTranslation` та ввімкніть
+   `DeepL-oFM`, `TranslationProvider`, `ShareTranslation` і `SafariExtension` та ввімкніть
    **Automatically manage signing**. Для основного застосунку потрібна
-   можливість **Translation**. Усі три цілі
+   можливість **Translation**. Усі чотири цілі
    використовують **Keychain Sharing** із групою `ua.admin.hymt.ios.translation`
    та однаковим префіксом команди.
 4. У верхній панелі Xcode виберіть схему **DeepL-oFM** і підключений iPhone або iPad.
@@ -137,6 +165,12 @@ use the same App ID prefix.
    відкрийте **Параметри → Програми → Типові програми → Переклад → DeepL-oFM**.
    Виділіть текст у Safari або «Нотатках» і виберіть **Перекласти**. Якщо iOS
    запитає, чи передати виділений текст до DeepL-oFM, натисніть **Продовжити**.
+
+Текст може надійти від iOS після відкриття вікна — перекладач має показати
+його без повторного відкриття. Якщо текст повідомлення так і не з’явився,
+закрийте вікно, виділіть текст повідомлення та знову виберіть **Перекласти**.
+Кнопка перекладу стає доступною після отримання тексту; переклад запускається
+натисканням цієї кнопки.
 
 ### Переклад із меню «Поділитися»
 
@@ -155,7 +189,7 @@ DeepL-oFM.
 ### Публікація в App Store
 
 1. **Обліковий запис і підпис.** Підготуйте активне членство в Apple Developer
-   Program. Зареєструйте три ідентифікатори й можливості з інструкції вище.
+   Program. Зареєструйте чотири ідентифікатори й можливості з інструкції вище.
    В App Store Connect створіть один запис iOS-застосунку для `ua.admin.hymt.ios`.
 2. **Назва і приватність.** Для публікації під назвою **DeepL-oFM** отримайте
    дозвіл на використання назви DeepL або виберіть власну назву. У застосунку
@@ -164,7 +198,7 @@ DeepL-oFM.
    сервісу, зокрема сервісу ШІ. Відповіді в розділі App Privacy мають
    відповідати фактичній обробці даних.
 3. **Архів і завантаження.** У `ios/project.yml` узгодьте версію та номер
-   збірки між застосунком і двома розширеннями. Підвищуйте номер для кожного нового
+   збірки між застосунком і трьома розширеннями. Підвищуйте номер для кожного нового
    завантаження. Згенеруйте проєкт заново, виберіть **Any iOS Device** і
    виконайте **Product → Archive**. В Organizer виберіть **Distribute App →
    App Store Connect → Upload**. Використовуйте версію Xcode та набір засобів
@@ -189,3 +223,25 @@ translation and cancellation, set `DEEPL_TEST_SERVER` to a local
 OpenAI-compatible fixture. The fixture should accept model `test`, translate
 `Bonjour.` as `Good morning.`, and wait several seconds before translating
 `Attendez.` as `Please wait.`.
+
+For `SystemTranslationUITests`, first select DeepL-oFM as the simulator's default
+translation app. Start `python3 ios/qa/system_translation_fixture.py` from the
+repository root and run the test with `DEEPL_TEST_SERVER=http://127.0.0.1:59203/v1`.
+It checks the actual Safari selected-text system sheet against a loopback-only
+test service. The six `DeepL-oFMTests` checks cover initially missing text,
+delayed input, selection changes and replacement callbacks without a server.
+These checks do not establish physical-device Messages compatibility.
+
+Для `SystemTranslationUITests` спочатку виберіть DeepL-oFM типовим перекладачем
+у симуляторі. Запустіть `python3 ios/qa/system_translation_fixture.py` з кореня
+репозиторію та задайте `DEEPL_TEST_SERVER=http://127.0.0.1:59203/v1` під час
+запуску тесту. Перевірка відкриває справжнє системне вікно перекладу із Safari
+й використовує лише локальний тестовий сервіс. Шість перевірок `DeepL-oFMTests`
+не потребують сервера та охоплюють відкладене надходження й зміну тексту.
+Перевірка «Повідомлень» на справжньому iPhone залишається окремим кроком.
+
+## Safari webpage translation / Переклад сторінок Safari
+
+See [Safari extension setup and verification](../safari/README.md) for iPhone,
+iPad and Mac. / Налаштування для iPhone, iPad і Mac наведено в
+[інструкції розширення Safari](../safari/README.md).

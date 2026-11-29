@@ -1,0 +1,662 @@
+const {test, before, after} = require('node:test');
+const assert = require('node:assert/strict');
+const {chromium} = require('playwright');
+const path = require('node:path');
+const http = require('node:http');
+const fs = require('node:fs/promises');
+
+let browser, server, origin;
+before(async () => {
+  browser = await chromium.launch({headless: true});
+  server = http.createServer((request, response) => {
+    response.writeHead(200, {'Content-Type': 'text/html'});
+    response.end('<!doctype html><html><body></body></html>');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  origin = `http://127.0.0.1:${server.address().port}`;
+});
+after(async () => {
+  await browser?.close();
+  await new Promise(resolve => server?.close(resolve));
+});
+
+async function setup(html, translate = async text => text.toUpperCase()) {
+  const page = await browser.newPage();
+  await page.goto(origin);
+  await page.setContent(html);
+  const calls = [];
+  await page.exposeFunction('__nativeTranslate', async payload => {
+    calls.push(payload);
+    const result = await translate(payload.text);
+    if (payload.runs && typeof result === 'string' && result === payload.text.toUpperCase()) {
+      return {text: result, runs: payload.runs.map(run => run.toUpperCase())};
+    }
+    return result;
+  });
+  await page.evaluate(() => {
+    globalThis.__listeners = [];
+    globalThis.browser = {runtime: {
+      onMessage: {addListener: listener => __listeners.push(listener), removeListener: listener => { __listeners = __listeners.filter(item => item !== listener); }},
+      sendMessage: async message => {
+        const value = await __nativeTranslate(message.payload);
+        return typeof value === 'string' ? {text: value} : value;
+      }
+    }};
+  });
+  await page.addScriptTag({path: path.join(__dirname, '../Web/content.js')});
+  const command = operation => page.evaluate(operation => { for (const listener of __listeners) { const result = listener({type: 'page-v2', operation, target: 'uk', language: 'uk'}); if (result !== undefined) return result; } }, operation);
+  return {page, calls, command};
+}
+
+test('manual page translation preserves DOM, whitespace, links and protected text / Переклад зберігає структуру та захищені поля', async () => {
+  const {page, calls, command} = await setup(`
+    <p id="copy">Bonjour <strong>monde</strong> ! <a href="/keep">Visiter</a></p>
+    <input value="Private input"><textarea>Private draft</textarea><code>Private code</code>
+    <p contenteditable="true">Private editor</p><p translate="no">Original only</p>
+    <div hidden><span>Hidden data</span></div><div style="opacity:0"><span>Invisible data</span></div>
+    <p aria-hidden="true">Accessibility hidden</p>
+  `);
+  try {
+    await command('status');
+    assert.equal(calls.length, 0);
+    await page.evaluate(() => globalThis.__link = document.querySelector('a'));
+    await command('start');
+    await page.waitForFunction(() => __deepLOFMPage.status().phase === 'done');
+    assert.equal(await page.locator('#copy').textContent(), 'BONJOUR MONDE ! VISITER');
+    assert.deepEqual(calls.map(call => call.text.trim()), ['Bonjour monde ! Visiter']);
+    assert.equal(await page.evaluate(() => __link === document.querySelector('a')), true);
+    assert.equal(await page.locator('a').getAttribute('href'), '/keep');
+    assert.equal(await page.locator('textarea').inputValue(), 'Private draft');
+    await command('restore');
+    assert.equal(await page.locator('#copy').textContent(), 'Bonjour monde ! Visiter');
+  } finally { await page.close(); }
+});
+
+test('provider output remains text, never executable HTML / Відповідь залишається текстом', async () => {
+  const payload = '<img src=x onerror="window.exploited=true">';
+  const {page, command} = await setup('<p>Bonjour</p>', async () => payload);
+  try {
+    await command('start');
+    await page.waitForFunction(() => __deepLOFMPage.status().phase === 'done');
+    assert.equal(await page.locator('p').textContent(), payload);
+    assert.equal(await page.locator('img').count(), 0);
+    assert.equal(await page.evaluate(() => window.exploited), undefined);
+  } finally { await page.close(); }
+});
+
+test('fallback, clipped, masked and offscreen text is never sent / Прихований текст не надсилається', async () => {
+  const {page, calls, command} = await setup(`
+    <p>Bonjour</p><canvas>Canvas secret</canvas><video>Video secret</video><audio>Audio secret</audio>
+    <object>Object secret</object><iframe>Frame secret</iframe>
+    <span style="position:absolute;clip:rect(0,0,0,0)">Clipped secret</span>
+    <span style="clip-path:inset(50%)">Clipped path secret</span>
+    <div style="width:0;height:0;overflow:hidden"><span>Overflow secret</span></div>
+    <span style="position:absolute;left:-10000px">Offscreen secret</span>
+    <span style="font-size:0">Zero font secret</span><span style="-webkit-text-security:disc">Masked secret</span>
+  `);
+  try {
+    await command('start');
+    await page.waitForFunction(() => __deepLOFMPage.status().phase === 'done');
+    assert.deepEqual(calls.map(call => call.text), ['Bonjour']);
+  } finally { await page.close(); }
+});
+
+test('a route away and back aborts the pending translation / Перехід туди й назад зупиняє переклад', async () => {
+  let complete, requestStarted;
+  const started = new Promise(resolve => requestStarted = resolve);
+  const {page, command} = await setup('<p>Bonjour</p>', () => {
+    requestStarted();
+    return new Promise(resolve => complete = resolve);
+  });
+  try {
+    await command('start');
+    await started;
+    await page.evaluate(() => {
+      history.pushState({}, '', '/other');
+      history.pushState({}, '', '/');
+      dispatchEvent(new PopStateEvent('popstate'));
+    });
+    complete('Hello');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    assert.equal((await command('status')).phase, 'stopped');
+    assert.equal(await page.locator('p').textContent(), 'Bonjour');
+  } finally { await page.close(); }
+});
+
+test('stop discards pending response and prevents more requests / Зупинка відкидає пізню відповідь', async () => {
+  let complete, requestStarted;
+  const started = new Promise(resolve => requestStarted = resolve);
+  const {page, calls, command} = await setup('<p>Bonjour</p><p>Deuxième</p>', () => {
+    requestStarted();
+    return new Promise(resolve => complete = resolve);
+  });
+  try {
+    await command('start');
+    await started;
+    await command('stop');
+    complete('Hello');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    assert.equal((await command('status')).phase, 'stopped');
+    assert.equal(calls.length, 1);
+    assert.equal(await page.locator('p').first().textContent(), 'Bonjour');
+  } finally { await page.close(); }
+});
+
+test('site edits and navigation cannot be overwritten by a late result / Зміни сайту не перезаписуються', async () => {
+  for (const navigate of [false, true]) {
+    let complete, requestStarted;
+    const started = new Promise(resolve => requestStarted = resolve);
+    const {page, command} = await setup('<p id="live">Bonjour</p>', () => {
+      requestStarted();
+      return new Promise(resolve => complete = resolve);
+    });
+    try {
+      await command('start');
+      await started;
+      if (navigate) await page.evaluate(() => history.pushState({}, '', '/another-page'));
+      else await page.locator('#live').evaluate(element => element.textContent = 'Updated by website');
+      complete('Hello');
+      await page.waitForFunction(() => __deepLOFMPage.status().phase !== 'running');
+      assert.equal(await page.locator('#live').textContent(), navigate ? 'Bonjour' : 'Updated by website');
+      await command('restore');
+      assert.equal(await page.locator('#live').textContent(), navigate ? 'Bonjour' : 'Updated by website');
+    } finally { await page.close(); }
+  }
+});
+
+test('restore preserves later website edits / Відновлення не стирає нові зміни сайту', async () => {
+  const {page, command} = await setup('<p>Bonjour</p>');
+  try {
+    await command('start');
+    await page.waitForFunction(() => __deepLOFMPage.status().phase === 'done');
+    await page.locator('p').evaluate(element => element.textContent = 'Updated by website');
+    await command('restore');
+    assert.equal(await page.locator('p').textContent(), 'Updated by website');
+  } finally { await page.close(); }
+});
+
+test('long text requests stay bounded and oversized pages translate on demand / Довгі сторінки перекладаються поступово', async () => {
+  const original = 'Bonjour 😀 '.repeat(600);
+  const {page, calls, command} = await setup(`<p>${original}</p>`);
+  try {
+    await command('start');
+    await page.waitForFunction(() => __deepLOFMPage.status().phase === 'done');
+    assert.ok(calls.length > 1);
+    assert.ok(calls.every(call => call.text.length <= 2400 && !call.text.includes('\ufffd')));
+    await command('restore');
+    assert.equal(await page.locator('p').textContent(), original);
+  } finally { await page.close(); }
+  const oversized = await setup(`<p style="width:400px;font:20px/30px monospace">${'Bonjour '.repeat(30000)}</p>`);
+  try {
+    await oversized.command('start');
+    await oversized.page.waitForFunction(() => __deepLOFMPage.status().phase === 'done');
+    assert.ok(oversized.calls.length > 0);
+    assert.ok(oversized.calls.reduce((sum, call) => sum + call.text.length, 0) < 4000);
+    assert.equal((await oversized.command('status')).error, null);
+  } finally { await oversized.page.close(); }
+});
+
+test('one failed fragment does not prevent later translations / Одна помилка не зупиняє решту тексту', async () => {
+  const {page, calls, command} = await setup('<p>Bonjour</p><p>Deuxième</p><p>Troisième</p>', async text =>
+    text === 'Deuxième' ? {error: 'translation'} : text.toUpperCase());
+  try {
+    await command('start');
+    await page.waitForFunction(() => __deepLOFMPage.status().phase === 'done');
+    assert.equal(calls.length, 3);
+    assert.equal((await command('status')).failed, 1);
+    assert.equal(await page.locator('p').nth(2).textContent(), 'TROISIÈME');
+    assert.equal(await page.locator('p').nth(1).textContent(), 'Deuxième');
+    await page.evaluate(() => dispatchEvent(new Event('scroll')));
+    await page.waitForTimeout(250);
+    assert.equal(calls.length, 3);
+  } finally { await page.close(); }
+});
+
+test('systemic errors stop requests and preserve originals / Загальні помилки зупиняють запити', async () => {
+  for (const error of ['setup', 'rateLimited', 'connection', 'native']) {
+    const {page, calls, command} = await setup('<p>Bonjour</p><p>Deuxième</p>', async () => ({error}));
+    try {
+      await command('start');
+      await page.waitForFunction(() => __deepLOFMPage.status().phase === 'error');
+      assert.equal(calls.length, 1);
+      assert.equal((await command('status')).error, error);
+      assert.equal((await command('status')).active, false);
+      assert.equal(await page.locator('p').first().textContent(), 'Bonjour');
+    } finally { await page.close(); }
+  }
+});
+
+const positioned = `<style>body {margin:0;height:5000px;overflow-anchor:none} p {position:absolute;margin:0;left:10px;font:20px/20px monospace}</style>
+  <p style="top:100px" id="first">Premier</p><p style="top:800px" id="before">Avant</p>
+  <p style="top:900px" id="upper">Supérieur</p><p style="top:1100px" id="middle">Milieu</p>
+  <p style="top:1800px" id="lower">Inférieur</p><p style="top:1900px" id="after">Après</p>
+  <p style="top:3100px" id="last">Dernier</p>`;
+async function settled(page) {
+  await page.waitForFunction(() => ['done', 'empty'].includes(__deepLOFMPage.status().phase));
+  await page.waitForTimeout(250);
+  await page.waitForFunction(() => ['done', 'empty'].includes(__deepLOFMPage.status().phase));
+}
+
+test('viewport plus exactly20% above/below, starting midpage and scrolling both ways / Межі та прокручування', async () => {
+  const {page, calls, command} = await setup(positioned);
+  try {
+    await page.setViewportSize({width:800,height:720});
+    await page.evaluate(() => scrollTo(0,1000));
+    await command('start'); await settled(page);
+    assert.deepEqual(calls.map(call => call.text).sort(), ['Supérieur','Milieu','Inférieur'].sort());
+    assert.equal(calls[0].text,'Milieu');
+    assert.equal((await command('status')).active,true);
+    await page.evaluate(() => scrollTo(0,3000)); await page.waitForFunction(() => document.querySelector('#last').textContent==='DERNIER');
+    await page.evaluate(() => scrollTo(0,0)); await page.waitForFunction(() => document.querySelector('#first').textContent==='PREMIER');
+    await page.evaluate(() => scrollTo(0,1000)); await page.waitForTimeout(300);
+    assert.equal(calls.filter(call=>call.text==='Milieu').length,1);
+    await command('stop');
+    await page.evaluate(() => scrollTo(0,1850)); await page.waitForTimeout(250);
+    assert.equal(await page.locator('#after').textContent(),'Après');
+    await command('restore');
+    assert.equal(await page.locator('#middle').textContent(),'Milieu');
+    assert.equal(await page.locator('#last').textContent(),'Dernier');
+  } finally { await page.close(); }
+});
+
+test('new visible content and text revealed by resize translate without another click / Новий текст і зміна розміру', async () => {
+  const {page, calls, command} = await setup('<style>body{margin:0;height:3000px}p{position:absolute;top:950px}</style>');
+  try {
+    await page.setViewportSize({width:800,height:600});
+    await command('start'); await settled(page);
+    assert.equal((await command('status')).phase,'empty');
+    await page.evaluate(() => { const p=document.createElement('p');p.textContent='Nouveau';document.body.append(p); });
+    await page.waitForTimeout(200); assert.equal(calls.length,0);
+    await page.setViewportSize({width:800,height:900});
+    await page.waitForFunction(()=>document.querySelector('p').textContent==='NOUVEAU');
+    await page.evaluate(()=>{const p=document.createElement('p');p.style.top='50px';p.textContent='Ajouté';document.body.append(p)});
+    await page.waitForFunction(()=>document.body.textContent.includes('AJOUTÉ'));
+    await command('restore');
+    await page.evaluate(()=>{const p=document.createElement('p');p.style.top='70px';p.textContent='Après arrêt';document.body.append(p)});
+    await page.waitForTimeout(250); assert.equal(calls.length,2);
+  } finally { await page.close(); }
+});
+
+test('scrolling past queued fragments prioritizes the new viewport / Черга враховує новий екран', async () => {
+  let complete, requestStarted;
+  const started = new Promise(resolve => requestStarted=resolve);
+  let count=0;
+  const {page,calls,command}=await setup(positioned, text=>{
+    if(count++===0){requestStarted();return new Promise(resolve=>complete=resolve)}
+    return text.toUpperCase();
+  });
+  try{
+    await page.evaluate(()=>scrollTo(0,1000)); await command('start'); await started;
+    await page.evaluate(()=>scrollTo(0,3000)); complete('MILIEU');
+    await page.waitForFunction(()=>document.querySelector('#last').textContent==='DERNIER');
+    assert.ok(!calls.some(call=>call.text==='Inférieur'));
+    assert.equal(await page.locator('#middle').textContent(),'Milieu');
+  }finally{await page.close()}
+});
+
+test('partially clipped but visible text is translated / Видимий обрізаний текст перекладається',async()=>{
+  const {page,calls,command}=await setup('<p style="clip-path:inset(1px)">Bonjour visible</p><div style="height:30px;overflow:hidden"><p style="margin:0">Encore visible</p><p>Hidden overflow</p></div>');
+  try{await command('start');await settled(page);assert.deepEqual(calls.map(c=>c.text),['Bonjour visible','Encore visible'])}finally{await page.close()}
+});
+
+test('more than3000 offscreen nodes cannot block the current viewport / Багато вузлів не блокують екран', async () => {
+  const {page,calls,command}=await setup('<p>Bonjour visible</p><div style="position:absolute;top:5000px">'+Array.from({length:3100},()=>'<p>Bonjour loin</p>').join('')+'</div>');
+  try{await command('start');await settled(page);assert.equal(calls.length,1);assert.equal(await page.locator('p').first().textContent(),'BONJOUR VISIBLE')}finally{await page.close()}
+});
+
+test('restoring while a response is pending discards it and ends observation / Відновлення відкидає пізню відповідь', async () => {
+  let complete,notify;const started=new Promise(resolve=>notify=resolve);
+  const {page,calls,command}=await setup('<p>Bonjour</p>',()=>{notify();return new Promise(resolve=>complete=resolve)});
+  try{
+    await command('start');await started;await command('restore');complete('Hello');
+    await page.waitForTimeout(200);
+    assert.equal((await command('status')).phase,'idle');
+    assert.equal(await page.locator('p').textContent(),'Bonjour');
+    await page.evaluate(()=>document.body.append(document.createTextNode('Nouveau')));
+    await page.waitForTimeout(200);assert.equal(calls.length,1);
+  }finally{await page.close()}
+});
+
+test('long paragraph translates new ranges on scrolling and restores as one node / Довгий абзац доперекладається', async()=>{
+  const original='Bonjour monde. '.repeat(1000);
+  const {page,calls,command}=await setup(`<p style="width:320px;font:20px/30px monospace">${original}</p>`);
+  try{
+    await command('start');await settled(page);const first=calls.length;
+    assert.ok(await page.locator('p').textContent().then(t=>t.includes('Bonjour')));
+    await page.evaluate(()=>scrollTo(0,document.body.scrollHeight));
+    await page.waitForFunction(()=>document.querySelector('p').textContent.endsWith('BONJOUR MONDE. '));
+    await settled(page);assert.ok(calls.length>first);const after=calls.length;
+    await page.evaluate(()=>scrollTo(0,0));await settled(page);assert.equal(calls.length,after);
+    await command('restore');assert.equal(await page.locator('p').textContent(),original);
+    assert.equal(await page.locator('p').evaluate(p=>p.childNodes.length),1);
+  }finally{await page.close()}
+});
+
+test('scroll inside a nested container discovers its next text / Прокручування вкладеної області',async()=>{
+  const {page,calls,command}=await setup('<div id="box" style="height:200px;overflow:auto"><p>Bonjour haut</p><div style="height:600px"></div><p>Bonjour bas</p></div>');
+  try{
+    await command('start');await settled(page);assert.equal(calls.length,1);
+    await page.locator('#box').evaluate(box=>box.scrollTop=box.scrollHeight);
+    await page.waitForFunction(()=>document.querySelector('#box p:last-child').textContent==='BONJOUR BAS');
+  }finally{await page.close()}
+});
+
+test('wheel scrolling discovers untouched text and progress follows the current area / Коліщатко та прогрес області',async()=>{
+  const {page,calls,command}=await setup('<style>body{margin:0;height:6000px}p{position:absolute;margin:0;left:20px}</style><p style="top:50px">Bonjour haut</p><p style="top:1300px" id="next">Bonjour suivant</p>');
+  try{
+    await command('start');await settled(page);
+    const badge=page.locator('[data-deepl-ofm-progress]');
+    assert.match(await badge.getAttribute('aria-label'),/1 із 1/);
+    await page.mouse.move(400,400);await page.mouse.wheel(0,1100);
+    await page.waitForFunction(()=>document.querySelector('#next').textContent==='BONJOUR SUIVANT');
+    await settled(page);assert.match(await badge.getAttribute('aria-label'),/1 із 1/);
+    assert.equal(calls.length,2);
+    await command('restore');assert.equal(await badge.count(),0);
+  }finally{await page.close()}
+});
+
+test('position fallback translates when scroll events are suppressed / Позиція перевіряється без подій прокручування',async()=>{
+  const {page,calls,command}=await setup(positioned);
+  try{
+    await page.evaluate(()=>{
+      addEventListener('scroll',event=>event.stopImmediatePropagation(),true);
+      visualViewport.addEventListener('scroll',event=>event.stopImmediatePropagation(),true);
+    });
+    await command('start');await settled(page);
+    await page.mouse.move(400,400);await page.mouse.wheel(0,2900);
+    await page.waitForFunction(()=>document.querySelector('#last').textContent==='DERNIER');
+    assert.ok(calls.some(call=>call.text==='Dernier'));
+    await command('stop');const count=calls.length;
+    await page.mouse.wheel(0,-1800);await page.waitForTimeout(500);assert.equal(calls.length,count);
+  }finally{await page.close()}
+});
+
+test('in-page progress shows completed count while the next fragment waits / Прогрес оновлюється під час очікування',async()=>{
+  const releases=[];
+  const {page,calls,command}=await setup('<p>Bonjour</p><p>Deuxième</p><p>Troisième</p>',text=>new Promise(resolve=>releases.push(()=>resolve(text.toUpperCase()))));
+  try{
+    await command('start');await page.waitForFunction(()=>__deepLOFMPage.status().total===1);
+    const badge=page.locator('[data-deepl-ofm-progress]');
+    assert.match(await badge.getAttribute('aria-label'),/0 із 3/);
+    releases[0]();await page.waitForFunction(()=>__deepLOFMPage.status().total===2);
+    assert.match(await badge.getAttribute('aria-label'),/1 із 3/);
+    releases[1]();await page.waitForFunction(()=>__deepLOFMPage.status().total===3);
+    assert.match(await badge.getAttribute('aria-label'),/2 із 3/);
+    releases[2]();await settled(page);
+    assert.match(await badge.getAttribute('aria-label'),/3 із 3/);
+    assert.deepEqual(calls.map(call=>call.text),['Bonjour','Deuxième','Troisième']);
+  }finally{await page.close()}
+});
+
+test('an old injected object cannot prevent the new engine from loading / Старий сценарій не блокує оновлення',async()=>{
+  const {page,calls,command}=await setup('<p>Bonjour</p>');
+  try{
+    await page.evaluate(()=>{
+      __deepLOFMPage.dispose();
+      globalThis.__deepLOFMPage={status:()=>({phase:'done'})};
+      globalThis.__listeners=[];
+      __listeners.push(message=>message.type==='page'?Promise.resolve({phase:'idle'}):undefined);
+    });
+    await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
+    await command('start');await settled(page);
+    assert.equal((await command('status')).version,'1.0.7');assert.equal(calls.length,1);
+    await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
+    assert.equal(await page.evaluate(()=>__listeners.length),2);
+  }finally{await page.close()}
+});
+
+test('technical function links keep exact labels and existing inline formatting / Назви функцій і оформлення зберігаються',async()=>{
+  const {page,calls,command}=await setup('<blockquote><p><strong>Step 5:</strong> We use <a href="/train" id="function">train_test_split</a> to divide data.</p></blockquote>');
+  try{
+    await command('start');await settled(page);
+    assert.equal(await page.locator('#function').textContent(),'train_test_split');
+    assert.equal(await page.locator('#function').getAttribute('href'),'/train');
+    assert.equal(await page.locator('strong').textContent(),'STEP 5:');
+    assert.ok(!calls.some(call=>call.text==='train_test_split'));
+    await command('restore');assert.equal(await page.locator('p').textContent(),'Step 5: We use train_test_split to divide data.');
+  }finally{await page.close()}
+});
+
+test('Safari target language survives reopening on other pages / Мова зберігається між сторінками та відкриттями',async()=>{
+  let stored={};
+  async function popup(){
+    const page=await browser.newPage();await page.goto(origin);
+    await page.setContent(await fs.readFile(path.join(__dirname,'../Web/popup.html'),'utf8'));
+    await page.exposeFunction('__getSettings',()=>stored);
+    await page.exposeFunction('__setSettings',value=>{stored={...stored,...value}});
+    await page.evaluate(()=>{
+      globalThis.browser={
+        storage:{local:{get:async()=>__getSettings(),set:async value=>__setSettings(value)}},
+        runtime:{sendMessage:async()=>({provider:'Test',target:'en',ready:true,language:'uk',languages:[{code:'en',name:'English'},{code:'uk',name:'Українська'}]})},
+        tabs:{query:async()=>[{id:2,url:'https://example.test/other'}],sendMessage:async()=>({phase:'idle',active:false,completed:0,total:0})},
+        scripting:{executeScript:async()=>{}}
+      };
+    });
+    await page.addScriptTag({path:path.join(__dirname,'../Web/popup.js')});
+    await page.waitForFunction(()=>!document.getElementById('target').disabled);
+    return page;
+  }
+  const first=await popup();
+  try{
+    assert.equal(await first.locator('#target').inputValue(),'en');
+    await first.locator('#target').selectOption('uk');
+    await first.waitForTimeout(50);assert.equal(stored.targetLanguage,'uk');
+  }finally{await first.close()}
+  const reopened=await popup();
+  try{assert.equal(await reopened.locator('#target').inputValue(),'uk')}finally{await reopened.close()}
+  stored.targetLanguage='unsupported';
+  const fallback=await popup();
+  try{assert.equal(await fallback.locator('#target').inputValue(),'en')}finally{await fallback.close()}
+});
+
+test('fallback selection persists for subsequent page fragments and appears in progress / Резервний сервіс залишається активним',async()=>{
+  const {page,calls,command}=await setup('<p>Bonjour</p><p>Deuxième</p>',async text=>({text:text.toUpperCase(),usingFallback:true,fallbackRequests:1,provider:'Backup'}));
+  try{
+    await command('start');await settled(page);
+    assert.deepEqual(calls.map(call=>call.useFallback),[false,true]);
+    assert.deepEqual(calls.map(call=>call.fallbackRequests),[0,1]);
+    assert.equal((await command('status')).usingFallback,true);
+    assert.match(await page.locator('[data-deepl-ofm-progress]').getAttribute('aria-label'),/Резервний сервіс: Backup/);
+    await command('restore');assert.equal((await command('status')).usingFallback,false);
+  }finally{await page.close()}
+});
+
+test('popup requires a click, shows provider disclosure and fits mobile / Вікно має явний запуск', async () => {
+  const page = await browser.newPage({viewport: {width: 320, height: 640}, colorScheme: 'dark'});
+  try {
+    await page.goto(origin);
+    await page.setContent(await fs.readFile(path.join(__dirname, '../Web/popup.html'), 'utf8'));
+    await page.addStyleTag({path: path.join(__dirname, '../Web/popup.css')});
+    await page.evaluate(() => {
+      globalThis.__injections = 0;
+      globalThis.browser = {
+        storage: {local: {get: async () => ({}), set: async () => {}}},
+        runtime: {sendMessage: async () => ({provider: 'Groq', target: 'uk', ready: true, language: 'uk', languages: [{code: 'uk', name: 'Українська'}]})},
+        tabs: {query: async () => [{id: 1, url: 'https://example.test'}], sendMessage: async (_id, message) => ({phase: message.operation === 'start' ? 'running' : 'idle', completed: 0, total: 2})},
+        scripting: {executeScript: async () => { __injections += 1; }}
+      };
+    });
+    await page.addScriptTag({path: path.join(__dirname, '../Web/popup.js')});
+    await page.waitForFunction(() => !document.getElementById('translate').disabled);
+    assert.equal(await page.evaluate(() => __injections), 0);
+    assert.equal(await page.locator('#provider').textContent(), 'Groq');
+    assert.ok((await page.locator('#notice').textContent()).includes('надіслано'));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await fs.mkdir(path.join(__dirname, '../../build/safari-evidence'), {recursive: true});
+    await page.screenshot({path: path.join(__dirname, '../../build/safari-evidence/popup-uk-mobile.png')});
+    await page.locator('#translate').click();
+    assert.equal(await page.evaluate(() => __injections), 1);
+  } finally { await page.close(); }
+});
+
+test('desktop popup establishes its width even from a narrow bootstrap viewport / Панель Mac має власну ширину', async () => {
+  const page = await browser.newPage({viewport: {width: 118, height: 800}, colorScheme: 'dark'});
+  try {
+    await page.setContent(await fs.readFile(path.join(__dirname, '../Web/popup.html'), 'utf8'));
+    await page.addStyleTag({path: path.join(__dirname, '../Web/popup.css')});
+    const size = await page.evaluate(() => ({
+      root: document.documentElement.getBoundingClientRect().width,
+      body: document.body.getBoundingClientRect().width,
+      button: document.getElementById('translate').getBoundingClientRect().width
+    }));
+    assert.equal(size.root, 320);
+    assert.equal(size.body, 320);
+    assert.ok(size.button >= 280);
+  } finally { await page.close(); }
+});
+
+test('touch popup fits a narrow system container / Панель iPhone вміщується у вузьке вікно', async () => {
+  const page = await browser.newPage({viewport: {width: 280, height: 640}, isMobile: true, hasTouch: true});
+  try {
+    await page.setContent(await fs.readFile(path.join(__dirname, '../Web/popup.html'), 'utf8'));
+    await page.addStyleTag({path: path.join(__dirname, '../Web/popup.css')});
+    assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), true);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.ok(await page.locator('#translate').evaluate(button => button.getBoundingClientRect().width >= 240));
+  } finally { await page.close(); }
+});
+
+test('inline words share full paragraph context and preserve live links / Слова отримують контекст абзацу', async () => {
+  const {page,calls,command}=await setup('<p id="sentence">I sat on the <strong>bank</strong> of the river. <a href="/more">Learn more</a>.</p>');
+  try {
+    await page.evaluate(()=>{ globalThis.originalLink=document.querySelector('a'); originalLink.addEventListener('click',e=>{e.preventDefault();globalThis.clicked=true}); });
+    await command('start');await settled(page);
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].text,'I sat on the bank of the river. Learn more.');
+    assert.deepEqual(calls[0].runs,['I sat on the ','bank',' of the river. ','Learn more','.']);
+    assert.equal(await page.locator('strong').textContent(),'BANK');
+    await page.locator('a').click();assert.equal(await page.evaluate(()=>clicked),true);
+    await command('restore');
+    assert.equal(await page.locator('#sentence').textContent(),'I sat on the bank of the river. Learn more.');
+    assert.equal(await page.evaluate(()=>originalLink===document.querySelector('a')),true);
+  } finally { await page.close(); }
+});
+
+test('malformed mapping cannot empty a link or partially overwrite a paragraph / Некоректна відповідь не пошкоджує абзац',async()=>{
+  for(const runs of [['Bonjour'],['HELLO ',''],['HELLO ',null]]) {
+    const {page,command}=await setup('<p>Bonjour <a href="/keep">monde</a></p>',async()=>({text:'ignored',runs}));
+    try {await command('start');await settled(page);assert.equal(await page.locator('p').textContent(),'Bonjour monde');assert.equal((await command('status')).failed,1);}
+    finally {await page.close()}
+  }
+});
+
+test('moving one inline node during translation aborts the entire unit / Перенесення вузла скасовує запис абзацу',async()=>{
+  let release,started;const waiting=new Promise(resolve=>started=resolve);
+  const {page,command}=await setup('<p id="one">Bonjour <a>monde</a></p><p id="two"></p>',async()=>{started();return new Promise(resolve=>release=resolve)});
+  try{
+    await command('start');await waiting;
+    await page.evaluate(()=>document.querySelector('#two').append(document.querySelector('a')));
+    await command('stop');release({text:'HELLO WORLD',runs:['HELLO ','WORLD']});
+    await page.waitForTimeout(150);
+    assert.equal(await page.locator('#one').textContent(),'Bonjour ');assert.equal(await page.locator('a').textContent(),'monde');
+  }finally{await page.close()}
+});
+
+test('asymmetric full clipping stays private and visible button labels translate / Прихований текст і видимі кнопки',async()=>{
+  const {page,calls,command}=await setup('<p style="clip-path:inset(0 100% 0 0)">Private clipped</p><input type="submit" value="Continue"><input type="text" value="Private field"><p title="Private tooltip">Visible paragraph</p>');
+  try{
+    await command('start');await settled(page);
+    assert.deepEqual(calls.map(call=>call.text),['Continue','Visible paragraph']);
+    assert.equal(await page.locator('input[type=submit]').inputValue(),'CONTINUE');
+    assert.equal(await page.locator('input[type=text]').inputValue(),'Private field');
+    assert.equal(await page.locator('p[title]').getAttribute('title'),'Private tooltip');
+    await command('restore');assert.equal(await page.locator('input[type=submit]').inputValue(),'Continue');
+  }finally{await page.close()}
+});
+
+test('open component roots translate and observe updates while protected hosts stay private / Відкриті компоненти перекладаються',async()=>{
+  const {page,calls,command}=await setup('<div id="component"></div><div id="private" translate="no"></div>');
+  try{
+    await page.evaluate(()=>{
+      document.querySelector('#component').attachShadow({mode:'open'}).innerHTML='<p>Bonjour <strong>monde</strong></p>';
+      document.querySelector('#private').attachShadow({mode:'open'}).innerHTML='<p>Private component</p>';
+    });
+    await command('start');await settled(page);
+    assert.equal(await page.locator('#component p').textContent(),'BONJOUR MONDE');
+    assert.ok(!calls.some(call=>call.text.includes('Private')));
+    await page.evaluate(()=>document.querySelector('#component').shadowRoot.querySelector('p').textContent='Nouveau');
+    await page.waitForFunction(()=>document.querySelector('#component').shadowRoot.querySelector('p').textContent==='NOUVEAU');
+    await command('restore');assert.equal(await page.locator('#component p').textContent(),'Nouveau');
+  }finally{await page.close()}
+});
+
+test('line breaks and protected inline elements form context boundaries / Розриви рядка та захищений текст розділяють запити',async()=>{
+  const {page,calls,command}=await setup('<p>Hello<br>World <code>private code</code> again</p>');
+  try{
+    await command('start');await settled(page);
+    assert.deepEqual(calls.map(call=>call.text.trim()),['Hello','World','again']);
+    assert.equal(await page.locator('code').textContent(),'private code');
+  }finally{await page.close()}
+});
+
+test('large prose splits on complete sentences and preserves whole words / Довгий текст ділиться на речення',async()=>{
+  const sentence='This sentence contains several complete words. ';
+  const {page,calls,command}=await setup('<p>'+sentence.repeat(100)+'</p>');
+  try{
+    await command('start');await settled(page);
+    assert.ok(calls.length>1);assert.ok(calls.every(call=>call.text.endsWith('. ')));
+    await command('restore');assert.equal(await page.locator('p').textContent(),sentence.repeat(100));
+  }finally{await page.close()}
+});
+
+test('slotted component text translates while hidden slots stay private / Текст у вставках компонентів перекладається',async()=>{
+  const {page,calls,command}=await setup('<div id="component"><span>Bonjour visible</span><span slot="private">Private slot</span></div>');
+  try{
+    await page.evaluate(()=>document.querySelector('#component').attachShadow({mode:'open'}).innerHTML='<p><slot></slot></p><slot name="private" style="visibility:hidden"></slot>');
+    await command('start');await settled(page);
+    assert.deepEqual(calls.map(call=>call.text),['Bonjour visible']);
+    assert.equal(await page.locator('#component > span').first().textContent(),'BONJOUR VISIBLE');
+    await command('restore');assert.equal(await page.locator('#component > span').first().textContent(),'Bonjour visible');
+  }finally{await page.close()}
+});
+
+test('newly visible inline text is independent of completed or failed neighbors / Новий текст не блокується попередніми частинами',async()=>{
+  for(const fail of [false,true]) {
+    const {page,calls,command}=await setup('<style>body{height:3000px;margin:0}span{position:absolute}</style><p><span style="top:50px">Premier</span><span id="next" style="top:1300px">Deuxième</span></p>',async text=>fail&&text==='Premier'?{error:'translation'}:text.toUpperCase());
+    try{
+      await command('start');await settled(page);assert.equal(calls.length,1);
+      await page.evaluate(()=>scrollTo(0,1100));await page.waitForFunction(()=>document.querySelector('#next').textContent==='DEUXIÈME');await settled(page);
+      assert.equal(calls.filter(call=>call.text==='Premier').length,1);
+      assert.equal(calls.filter(call=>call.text==='Deuxième').length,1);
+    }finally{await page.close()}
+  }
+});
+
+test('direct text children of open component roots translate / Прямий текст компонента перекладається',async()=>{
+  const {page,calls,command}=await setup('<div id="component"></div>');
+  try{
+    await page.evaluate(()=>document.querySelector('#component').attachShadow({mode:'open'}).textContent='Bonjour composant');
+    await command('start');await settled(page);assert.deepEqual(calls.map(call=>call.text),['Bonjour composant']);
+    await command('restore');assert.equal(await page.locator('#component').evaluate(e=>e.shadowRoot.textContent),'Bonjour composant');
+  }finally{await page.close()}
+});
+
+test('a provider error clears the previous local indicator / Помилка скидає попередню ознаку локального перекладу',async()=>{
+  const {page,command}=await setup('<p>Bonjour</p><p>Deuxième</p>',async text=>text==='Bonjour'?{text:'HELLO',usingFallback:false,local:true}:{error:'connection'});
+  try{
+    await command('start');await page.waitForFunction(()=>__deepLOFMPage.status().phase==='error');
+    assert.equal((await command('status')).local,false);
+    assert.doesNotMatch(await page.locator('[data-deepl-ofm-progress]').getAttribute('aria-label'),/Apple/);
+  }finally{await page.close()}
+});
+
+test('popup explains local-first routing and labels the active local engine / Панель пояснює локальний переклад',async()=>{
+  const page=await browser.newPage({viewport:{width:320,height:640},colorScheme:'dark'});
+  try{
+    await page.goto(origin);await page.setContent(await fs.readFile(path.join(__dirname,'../Web/popup.html'),'utf8'));
+    await page.addStyleTag({path:path.join(__dirname,'../Web/popup.css')});
+    await page.evaluate(()=>{
+      globalThis.browser={
+        storage:{local:{get:async()=>({}),set:async()=>{}}},
+        runtime:{sendMessage:async()=>({provider:'Groq',fallbackProvider:'Ollama Cloud',localEnabled:true,target:'uk',ready:true,language:'uk',languages:[{code:'uk',name:'Українська'}]})},
+        tabs:{query:async()=>[{id:1,url:'https://example.test'}],sendMessage:async()=>({phase:'done',active:true,hasTranslation:true,completed:1,total:1,usingFallback:true,fallbackProvider:'Ollama Cloud',local:true})},
+        scripting:{executeScript:async()=>{}}
+      };
+    });
+    await page.addScriptTag({path:path.join(__dirname,'../Web/popup.js')});
+    await page.waitForFunction(()=>document.querySelector('#provider').textContent==='Apple на пристрої');
+    assert.match(await page.locator('#notice').textContent(),/Спочатку пробуємо встановлені мови Apple/);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.screenshot({path:path.join(__dirname,'../../build/apple-context-implementation/local-popup.png')});
+  }finally{await page.close()}
+});

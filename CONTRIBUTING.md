@@ -7,7 +7,7 @@ three languages.
 
 ## Build and test
 
-Requirements: macOS 14+, Xcode Command Line Tools, and Ollama for local models.
+Requirements: macOS 14+, Xcode 26.4+, and Ollama for local models.
 
 ```bash
 swift test

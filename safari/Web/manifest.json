@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "DeepL-oFM",
+  "description": "Translate webpages with the provider configured in DeepL-oFM. / Перекладайте сторінки через налаштований у DeepL-oFM сервіс.",
+  "version": "1.0.7",
+  "icons": {"128": "icon-1024.png"},
+  "permissions": ["activeTab", "scripting", "nativeMessaging", "storage"],
+  "background": {"service_worker": "background.js"},
+  "action": {"default_title": "DeepL-oFM", "default_popup": "popup.html"},
+  "content_security_policy": {"extension_pages": "script-src 'self'; object-src 'none'"}
+}

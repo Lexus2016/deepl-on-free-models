@@ -4,6 +4,10 @@ import SwiftUI
 @MainActor
 final class AppSettings: ObservableObject {
 
+    @Published var preferLocalTranslation: Bool {
+        didSet { store(preferLocalTranslation, "hymt.preferLocalTranslation") }
+    }
+
     // MARK: Connection
 
     @Published var provider: Provider {
@@ -21,7 +25,10 @@ final class AppSettings: ObservableObject {
     /// Kept in the Keychain, one item per provider. Never written to disk in
     /// clear text and never committed to the repository.
     @Published var apiKey: String {
-        didSet { Keychain.write(apiKey, account: provider.keyAccount) }
+        didSet {
+            Keychain.write(apiKey, account: provider.keyAccount)
+            publishSafariConfiguration()
+        }
     }
 
     @Published var baseURL: String {
@@ -49,7 +56,10 @@ final class AppSettings: ObservableObject {
         }
     }
     @Published var fallbackAPIKey: String {
-        didSet { Keychain.write(fallbackAPIKey, account: fallbackProvider.keyAccount) }
+        didSet {
+            Keychain.write(fallbackAPIKey, account: fallbackProvider.keyAccount)
+            publishSafariConfiguration()
+        }
     }
     @Published var fallbackBaseURL: String {
         didSet { store(fallbackBaseURL, Keys.fallbackBaseURL) }
@@ -143,6 +153,7 @@ final class AppSettings: ObservableObject {
     }
 
     private let defaults: UserDefaults
+    private var safariPublishTask: Task<Void, Never>?
     private enum Keys {
         static let provider = "hymt.provider"
         static let backend = "hymt.backend"
@@ -176,6 +187,7 @@ final class AppSettings: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        self.preferLocalTranslation = defaults.object(forKey: "hymt.preferLocalTranslation") as? Bool ?? true
         let legacyBackend = BackendKind(rawValue: defaults.string(forKey: Keys.backend) ?? "") ?? .ollama
         let storedBaseURL = defaults.string(forKey: Keys.baseURL) ?? legacyBackend.defaultBaseURL
         let storedProvider = defaults.string(forKey: Keys.provider).flatMap(Provider.init(rawValue:))
@@ -235,10 +247,46 @@ final class AppSettings: ObservableObject {
         self.lastSourceCode = defaults.string(forKey: Keys.lastSource) ?? "auto"
 
         defaults.set(provider.rawValue, forKey: Keys.provider)
+        publishSafariConfiguration()
     }
 
     private func store<T>(_ value: T, _ key: String) {
         defaults.set(value, forKey: key)
+        publishSafariConfiguration()
+    }
+
+    private func publishSafariConfiguration() {
+        guard defaults === UserDefaults.standard, Bundle.main.bundleIdentifier == "ua.admin.hymt" else { return }
+        // Coalesce provider switches so an old key never accompanies a new endpoint.
+        // Об’єднуємо зміни провайдера, щоб старий ключ не потрапив на нову адресу.
+        safariPublishTask?.cancel()
+        safariPublishTask = Task { [weak self] in
+            await Task.yield()
+            guard !Task.isCancelled, let self else { return }
+            self.saveSafariConfiguration()
+        }
+    }
+
+    @discardableResult
+    func saveSafariConfiguration() -> Bool {
+        SystemTranslationSettings.save(safariConfiguration)
+    }
+
+    var safariConfiguration: IOSTranslationConfiguration {
+        var configuration = IOSTranslationConfiguration(
+            provider: provider, baseURL: normalizedBaseURL, model: model.trimmingCharacters(in: .whitespacesAndNewlines),
+            apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines), targetCode: lastTargetCode,
+            interfaceLanguage: interfaceLanguage, style: lastStyle, tone: lastTone
+        )
+        configuration.preferLocalTranslation = preferLocalTranslation
+        configuration.temperature = temperature
+        configuration.topP = topP
+        configuration.topK = topK
+        configuration.repetitionPenalty = repetitionPenalty
+        configuration.contextWindow = contextWindow
+        configuration.fallback = fallbackConfig
+        configuration.fallbackProviderTitle = fallbackConfig == nil ? nil : fallbackProvider.title
+        return configuration
     }
 
     var kind: BackendKind { provider.kind }
@@ -260,7 +308,8 @@ final class AppSettings: ObservableObject {
             topK: topK,
             repetitionPenalty: repetitionPenalty,
             contextWindow: contextWindow,
-            requiresAPIKey: provider.requiresKey
+            requiresAPIKey: provider.requiresKey,
+            preferLocalTranslation: preferLocalTranslation
         )
     }
 

@@ -20,6 +20,15 @@ jobs:
         run: swift --version
       - name: Tests
         run: swift test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Safari browser tests
+        run: |
+          npm ci --prefix safari
+          cd safari
+          npx playwright install chromium
+          npm test
       - name: Build app
         run: ./build.sh
       - name: Build for iOS Simulator

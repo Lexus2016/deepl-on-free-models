@@ -19,11 +19,14 @@ targets:
           - Info.plist
           - DeepL-oFM.entitlements
       - path: Shared
+      - path: ../Sources/HyMT/Support/SystemTranslationSettings.swift
       - path: ../Sources/HyMT/Models/BackendConfig.swift
       - path: ../Sources/HyMT/Models/Language.swift
       - path: ../Sources/HyMT/Models/Prompt.swift
       - path: ../Sources/HyMT/Models/Provider.swift
+      - path: ../Sources/HyMT/Services/AppleTranslationEngine.swift
       - path: ../Sources/HyMT/Services/TranslationService.swift
+      - path: ../Sources/HyMT/Services/SafariTranslationBridge.swift
       - path: ../Sources/HyMT/Services/HistoryStore.swift
       - path: ../Sources/HyMT/Services/WriteStore.swift
       - path: ../Sources/HyMT/Support/Keychain.swift
@@ -42,6 +45,9 @@ targets:
       - target: ShareTranslation
         embed: true
         link: false
+      - target: SafariExtension
+        embed: true
+        link: false
     settings:
       base:
         PRODUCT_NAME: DeepL-oFM
@@ -53,7 +59,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
         MARKETING_VERSION: "2.0.4"
-        CURRENT_PROJECT_VERSION: "17"
+        CURRENT_PROJECT_VERSION: "18"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
   TranslationProvider:
@@ -66,12 +72,14 @@ targets:
           - Info.plist
           - TranslationProvider.entitlements
       - path: Shared
+      - path: ../Sources/HyMT/Support/SystemTranslationSettings.swift
       - path: DeepL-oFM/TranslationModel.swift
       - path: DeepL-oFM/IOSMarkdown.swift
       - path: ../Sources/HyMT/Models/BackendConfig.swift
       - path: ../Sources/HyMT/Models/Language.swift
       - path: ../Sources/HyMT/Models/Prompt.swift
       - path: ../Sources/HyMT/Models/Provider.swift
+      - path: ../Sources/HyMT/Services/AppleTranslationEngine.swift
       - path: ../Sources/HyMT/Services/TranslationService.swift
       - path: ../Sources/HyMT/Support/Localization.swift
       - path: ../Sources/HyMT/Support/TokenRestorer.swift
@@ -89,7 +97,7 @@ targets:
         SKIP_INSTALL: YES
         SUPPORTS_MACCATALYST: NO
         MARKETING_VERSION: "2.0.4"
-        CURRENT_PROJECT_VERSION: "17"
+        CURRENT_PROJECT_VERSION: "18"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
   ShareTranslation:
@@ -100,12 +108,16 @@ targets:
         excludes:
           - Info.plist
       - path: Shared
+        excludes:
+          - SystemTranslationView.swift
+      - path: ../Sources/HyMT/Support/SystemTranslationSettings.swift
       - path: DeepL-oFM/TranslationModel.swift
       - path: DeepL-oFM/IOSMarkdown.swift
       - path: ../Sources/HyMT/Models/BackendConfig.swift
       - path: ../Sources/HyMT/Models/Language.swift
       - path: ../Sources/HyMT/Models/Prompt.swift
       - path: ../Sources/HyMT/Models/Provider.swift
+      - path: ../Sources/HyMT/Services/AppleTranslationEngine.swift
       - path: ../Sources/HyMT/Services/TranslationService.swift
       - path: ../Sources/HyMT/Support/Localization.swift
       - path: ../Sources/HyMT/Support/TokenRestorer.swift
@@ -123,9 +135,54 @@ targets:
         SKIP_INSTALL: YES
         SUPPORTS_MACCATALYST: NO
         MARKETING_VERSION: "2.0.4"
-        CURRENT_PROJECT_VERSION: "17"
+        CURRENT_PROJECT_VERSION: "18"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
+  SafariExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../safari/Native
+      - path: ../safari/Web
+        buildPhase: resources
+      - path: ../Sources/HyMT/Models/BackendConfig.swift
+      - path: ../Sources/HyMT/Models/Language.swift
+      - path: ../Sources/HyMT/Models/Prompt.swift
+      - path: ../Sources/HyMT/Models/Provider.swift
+      - path: ../Sources/HyMT/Services/AppleTranslationEngine.swift
+      - path: ../Sources/HyMT/Services/TranslationService.swift
+      - path: ../Sources/HyMT/Services/SafariTranslationBridge.swift
+      - path: ../Sources/HyMT/Support/SystemTranslationSettings.swift
+      - path: ../Sources/HyMT/Support/Localization.swift
+      - path: ../Sources/HyMT/Support/TokenRestorer.swift
+      - path: ../Sources/HyMT/Support/OutputSanitizer.swift
+      - path: ../Sources/HyMT/Support/MarkdownDetector.swift
+    settings:
+      base:
+        PRODUCT_NAME: SafariExtension
+        PRODUCT_BUNDLE_IDENTIFIER: ua.admin.hymt.ios.safari
+        CODE_SIGN_ENTITLEMENTS: TranslationProvider/TranslationProvider.entitlements
+        INFOPLIST_FILE: ../safari/Native/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        SUPPORTS_MACCATALYST: NO
+        MARKETING_VERSION: "2.0.4"
+        CURRENT_PROJECT_VERSION: "18"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+  DeepL-oFMTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "18.4"
+    sources:
+      - Tests
+    dependencies:
+      - target: DeepL-oFM
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
   DeepL-oFMUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -141,9 +198,11 @@ schemes:
     build:
       targets:
         DeepL-oFM: all
+        DeepL-oFMTests: [test]
         DeepL-oFMUITests: [test]
     test:
       targets:
+        - DeepL-oFMTests
         - DeepL-oFMUITests
       environmentVariables:
         DEEPL_TEST_SERVER: $(DEEPL_TEST_SERVER)

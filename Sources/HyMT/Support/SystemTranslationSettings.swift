@@ -10,6 +10,21 @@ struct IOSTranslationConfiguration: Codable, Equatable {
     var interfaceLanguage: AppLanguage
     var style: TranslationStyle
     var tone: TranslationTone
+    var temperature: Double? = nil
+    var topP: Double? = nil
+    var topK: Int? = nil
+    var repetitionPenalty: Double? = nil
+    var contextWindow: Int? = nil
+    var preferLocalTranslation: Bool? = nil
+    var fallback: BackendConfig? = nil
+    var fallbackProviderTitle: String? = nil
+
+    var availableFallback: BackendConfig? {
+        guard let fallback, !fallback.model.isEmpty,
+              !fallback.requiresAPIKey || !fallback.apiKey.isEmpty,
+              !backend.usesSameEndpoint(as: fallback) else { return nil }
+        return fallback
+    }
 
     var target: Language {
         Language.with(code: targetCode) ?? Language.with(code: "en")!
@@ -21,12 +36,13 @@ struct IOSTranslationConfiguration: Codable, Equatable {
             baseURL: baseURL,
             model: model,
             apiKey: apiKey,
-            temperature: 0.7,
-            topP: 0.6,
-            topK: 20,
-            repetitionPenalty: 1.05,
-            contextWindow: 8192,
-            requiresAPIKey: provider.requiresKey
+            temperature: temperature ?? 0.7,
+            topP: topP ?? 0.6,
+            topK: topK ?? 20,
+            repetitionPenalty: repetitionPenalty ?? 1.05,
+            contextWindow: contextWindow ?? 8192,
+            requiresAPIKey: provider.requiresKey,
+            preferLocalTranslation: preferLocalTranslation
         )
     }
 }
@@ -34,13 +50,19 @@ struct IOSTranslationConfiguration: Codable, Equatable {
 enum SystemTranslationSettings {
     private static let item: [String: Any]? = {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "SystemTranslationKeychainAccessGroup") as? String,
-              group.hasSuffix(".ua.admin.hymt.ios.translation") else { return nil }
-        return [
+              group.range(of: "^[A-Z0-9]{10}\\.ua\\.admin\\.hymt\\.ios\\.translation$", options: .regularExpression) != nil else { return nil }
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrAccessGroup as String: group,
             kSecAttrService as String: "ua.admin.hymt.ios.system-translation",
             kSecAttrAccount as String: "configuration"
         ]
+        #if os(macOS)
+        // Access groups are enforced by the Data Protection Keychain on Mac.
+        // На Mac права спільного доступу перевіряє захищене сховище ключів.
+        query[kSecUseDataProtectionKeychain as String] = true
+        #endif
+        return query
     }()
 
     static func load() -> IOSTranslationConfiguration? {

@@ -5,6 +5,30 @@ import SwiftUI
 @main
 struct DeepLoFMApp: App {
     static func main() {
+        #if DEBUG
+        if let index = CommandLine.arguments.firstIndex(of: "--safari-test-server"),
+           CommandLine.arguments.indices.contains(index + 1),
+           let url = URL(string: CommandLine.arguments[index + 1]),
+           url.scheme == "http", url.host == "127.0.0.1" {
+            let fixture = IOSTranslationConfiguration(
+                provider: .custom, baseURL: url.absoluteString, model: "test", apiKey: "",
+                targetCode: "en", interfaceLanguage: .uk, style: .auto, tone: .standard
+            )
+            exit(SystemTranslationSettings.save(fixture) ? EXIT_SUCCESS : EXIT_FAILURE)
+        }
+        #endif
+        if CommandLine.arguments.contains("--sync-safari-settings") {
+            // Refresh shared settings without interrupting an already running app.
+            // Оновлюємо спільні налаштування, не перериваючи відкритий застосунок.
+            let configuration = AppSettings().safariConfiguration
+            let saved = SystemTranslationSettings.save(configuration)
+            if saved {
+                // Public readiness only; never print keys, models or server addresses.
+                // Лише відкритий стан готовності, без ключів, моделей чи адрес сервісів.
+                print("Safari settings synced / Налаштування Safari оновлено; backup ready / резервний готовий: \(configuration.availableFallback != nil)")
+            }
+            exit(saved ? EXIT_SUCCESS : EXIT_FAILURE)
+        }
         let descriptor: Int32
         do {
             guard let acquired = try AppInstance.acquire() else {

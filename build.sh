@@ -1,53 +1,8 @@
 #!/bin/bash
 set -euo pipefail
-
 cd "$(dirname "$0")"
 
-echo "==> Building DeepL-oFM (release)"
-swift build -c release
-
 APP="build/DeepL-oFM.app"
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-
-cp .build/release/HyMT "$APP/Contents/MacOS/DeepL-oFM"
-cp Resources/Info.plist "$APP/Contents/Info.plist"
-
-echo "==> Embedding Sparkle"
-SPARKLE_FRAMEWORK=".build/out/Products/Release/Sparkle.framework"
-if [ ! -d "$SPARKLE_FRAMEWORK" ]; then
-    SPARKLE_FRAMEWORK=$(find .build -type d -name "Sparkle.framework" | head -1)
-fi
-if [ -z "$SPARKLE_FRAMEWORK" ] || [ ! -d "$SPARKLE_FRAMEWORK" ]; then
-    echo "Sparkle.framework not found. Run 'swift build -c release' first." >&2
-    exit 1
-fi
-mkdir -p "$APP/Contents/Frameworks"
-ditto "$SPARKLE_FRAMEWORK" "$APP/Contents/Frameworks/Sparkle.framework"
-if ! otool -l "$APP/Contents/MacOS/DeepL-oFM" | grep -q "@executable_path/../Frameworks"; then
-    install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/DeepL-oFM"
-fi
-
-echo "==> Rendering icon"
-mkdir -p build
-swift Scripts/make-icon.swift
-
-ICONSET="build/AppIcon.iconset"
-rm -rf "$ICONSET"
-mkdir -p "$ICONSET"
-for size in 16 32 64 128 256 512 1024; do
-    sips -z "$size" "$size" build/icon-master.png --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
-done
-# Retina variants expected by iconutil
-cp "$ICONSET/icon_32x32.png"     "$ICONSET/icon_16x16@2x.png"
-cp "$ICONSET/icon_64x64.png"     "$ICONSET/icon_32x32@2x.png"
-cp "$ICONSET/icon_256x256.png"   "$ICONSET/icon_128x128@2x.png"
-cp "$ICONSET/icon_512x512.png"   "$ICONSET/icon_256x256@2x.png"
-cp "$ICONSET/icon_1024x1024.png" "$ICONSET/icon_512x512@2x.png"
-iconutil -c icns "$ICONSET" -o build/AppIcon.icns
-cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-
-echo "==> Signing"
 IDENTITY="${HYMT_SIGN_IDENTITY:-}"
 if [ -z "$IDENTITY" ]; then
     IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null \
@@ -57,20 +12,65 @@ if [ -z "$IDENTITY" ]; then
     IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null \
         | sed -n 's/.*"\(Apple Development: .*\)"/\1/p' | head -1)
 fi
-
+TEAM=""
 if [ -n "$IDENTITY" ]; then
-    echo "    identity: $IDENTITY"
-    # Hardened runtime and a secure timestamp are required for notarization.
-    codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/Frameworks/Sparkle.framework"
-    codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" "$APP"
-else
-    echo "    no signing identity found; using ad-hoc signing"
-    echo "    TCC (Accessibility) may ask again after every rebuild."
-    codesign --force --deep --sign - "$APP/Contents/Frameworks/Sparkle.framework"
-    codesign --force --deep --sign - "$APP"
+    # Development certificate names contain a person ID; the public certificate OU is the team.
+    # Назва сертифіката розробника містить особистий код; OU відкритого сертифіката задає команду.
+    TEAM=$(security find-certificate -c "$IDENTITY" -p \
+        | openssl x509 -noout -subject -nameopt RFC2253 \
+        | python3 -c 'import re,sys; m=re.search(r"(?:^|,)OU=([A-Z0-9]{10})(?:,|$)",sys.stdin.read()); print(m[1] if m else "")')
+    if [ -z "$TEAM" ]; then
+        echo "Cannot identify signing team / Не вдалося визначити команду підпису" >&2
+        exit 1
+    fi
 fi
 
+# Xcode archive/export embeds the profiles required by shared keychain entitlements.
+# Архівування й експорт Xcode додають профілі для прав спільного сховища ключів.
+echo "==> Building release with Safari / Збираємо випуск із Safari"
+if [[ "$IDENTITY" == "Developer ID Application:"* ]]; then
+    xcodebuild -project safari/DeepL-oFM-Safari.xcodeproj -scheme DeepL-oFM \
+        -configuration Release -destination 'generic/platform=macOS' \
+        -derivedDataPath build/macos-release -archivePath build/DeepL-oFM.xcarchive \
+        ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES DEVELOPMENT_TEAM="$TEAM" \
+        -allowProvisioningUpdates archive
+    python3 - "$TEAM" <<'PY'
+import plistlib,sys
+from pathlib import Path
+options = {"method": "developer-id", "teamID": sys.argv[1], "signingStyle": "automatic",
+           "signingCertificate": "Developer ID Application", "destination": "export",
+           "manageAppVersionAndBuildNumber": False}
+Path("build/mac-export-options.plist").write_bytes(plistlib.dumps(options))
+PY
+    xcodebuild -exportArchive -archivePath build/DeepL-oFM.xcarchive \
+        -exportOptionsPlist build/mac-export-options.plist -exportPath build/mac-distribution \
+        -allowProvisioningUpdates
+    SOURCE="build/mac-distribution/DeepL-oFM.app"
+else
+    SIGNING=(CODE_SIGNING_ALLOWED=NO)
+    if [ -n "$IDENTITY" ]; then
+        SIGNING=(CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_IDENTITY="$IDENTITY")
+    fi
+    xcodebuild -project safari/DeepL-oFM-Safari.xcodeproj -scheme DeepL-oFM \
+        -configuration Release -destination 'generic/platform=macOS' \
+        -derivedDataPath build/macos-release ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES \
+        "${SIGNING[@]}" build
+    SOURCE="build/macos-release/Build/Products/Release/DeepL-oFM.app"
+fi
+rm -rf "$APP"
+ditto "$SOURCE" "$APP"
+if [ -z "$IDENTITY" ]; then
+    # CI makes a development bundle without claiming a protected team identity.
+    # CI створює пакет для розробки без захищеної тотожності команди.
+    python3 - <<'PY'
+import plistlib
+from pathlib import Path
+Path("build/mac-ci-extension.plist").write_bytes(plistlib.dumps({
+    "com.apple.security.app-sandbox": True, "com.apple.security.network.client": True}))
+PY
+    codesign --force --deep --sign - "$APP/Contents/Frameworks/Sparkle.framework"
+    codesign --force --sign - --entitlements build/mac-ci-extension.plist "$APP/Contents/PlugIns/SafariExtensionMac.appex"
+    codesign --force --sign - "$APP"
+fi
 codesign --verify --deep --strict --verbose=2 "$APP"
-echo "==> Signature verified"
-
-echo "==> Done: $APP"
+echo "==> Done / Готово: $APP"

@@ -580,6 +580,12 @@ struct SettingsView: View {
                     )
                 }
 
+                if AppleTranslationEngine.isSupported {
+                    Toggle(L10n.t("Prefer local Apple translation", language), isOn: $settings.preferLocalTranslation)
+                    Text(L10n.t("Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.", language))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
                 Toggle(L10n.t("Keep translation history", language), isOn: $settings.keepHistory)
                     .toggleStyle(.switch)
                     .foregroundStyle(Theme.text)

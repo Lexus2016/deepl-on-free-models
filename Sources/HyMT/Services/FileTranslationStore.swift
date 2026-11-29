@@ -120,6 +120,7 @@ final class FileTranslationStore: ObservableObject {
                 }
 
                 var config = primary
+                config.preferLocalTranslation = false
                 var provider = primaryProvider
                 var switched = false
                 var nextGroqRequest: ContinuousClock.Instant?
@@ -131,6 +132,13 @@ final class FileTranslationStore: ObservableObject {
                     try Task.checkCancellation()
                     guard unit.needsTranslation else {
                         translatedUnits.append(unit.text)
+                        continue
+                    }
+
+                    if let local = try await service.localTranslation(text: unit.text, style: style, tone: tone,
+                        target: target, config: primary, sourceLanguage: source) {
+                        translatedUnits.append(local)
+                        self.completed += 1
                         continue
                     }
 

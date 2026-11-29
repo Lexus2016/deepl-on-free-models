@@ -22,6 +22,9 @@ extension Provider {
 
 @MainActor
 final class IOSSettings: ObservableObject {
+    @Published var preferLocalTranslation: Bool {
+        didSet { store(preferLocalTranslation, "ios.preferLocalTranslation") }
+    }
     @Published var provider: Provider {
         didSet {
             store(provider.rawValue, Keys.provider)
@@ -67,6 +70,7 @@ final class IOSSettings: ObservableObject {
     }
 
     init() {
+        self.preferLocalTranslation = defaults.object(forKey: "ios.preferLocalTranslation") as? Bool ?? true
         let stored = defaults.string(forKey: Keys.provider)
             .flatMap(Provider.init(rawValue:)) ?? .groq
         let provider = Provider.iosProviders.contains(stored) ? stored : .groq
@@ -116,7 +120,8 @@ final class IOSSettings: ObservableObject {
             targetCode: targetCode,
             interfaceLanguage: interfaceLanguage,
             style: style,
-            tone: tone
+            tone: tone,
+            preferLocalTranslation: preferLocalTranslation
         )
     }
 

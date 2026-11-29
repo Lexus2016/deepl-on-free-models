@@ -122,6 +122,21 @@ need. The document text never appears in the translation panes.
   and draws translated text over the original blocks. The source text layer
   remains in the PDF. For a scanned PDF, run text recognition first.
 
+## Safari and installed Apple languages
+
+The Mac installer includes the Safari extension. Enable it in Safari Settings → Extensions;
+on iPhone/iPad use Settings → Apps → Safari → Extensions. It translates the visible area
+with a20% margin, continues while scrolling and remembers the selected language.
+Links and emphasis keep their original elements; invalid contextual mappings leave the
+source fragment unchanged and show a failure count. [Details](safari/README.md).
+
+On macOS/iOS26+ **Prefer local Apple translation** uses installed language models for
+automatic style and default tone; missing languages or engine failures use your configured
+provider. No models download automatically. Explicit style/tone, Markdown documents and
+writing use the selected model. The app still runs with providers on macOS14+/iOS17+.
+System **Translate** on iPhone starts once selected text arrives, including delayed input;
+the Share action keeps its explicit translation button.
+
 ## iPhone
 
 An iPhone app lives in [`ios/`](ios/README.md): the same translation core,
@@ -223,7 +238,7 @@ unrecognized-app warning. The release provides the SHA-256 checksum.
 
 ### From source
 
-Requirements: macOS 14+, Xcode Command Line Tools,
+Requirements: macOS 14+, Xcode 26.4+,
 [Ollama](https://ollama.com).
 
 ```bash
@@ -470,8 +485,8 @@ old `Application Support/HyMT` folder.
 is in the Keychain, otherwise with Apple Development, otherwise ad-hoc. The
 Developer ID path enables the hardened runtime and a secure timestamp, which is
 required for notarization. The script also embeds and signs
-`Sparkle.framework` from SwiftPM, adds the `@executable_path/../Frameworks`
-rpath, and verifies the whole bundle.
+`Sparkle.framework` and the Safari extension from the shared Xcode project, resolves
+team-scoped keychain identifiers, and verifies the whole bundle.
 
 The drag-and-drop installer uses `create-dmg` to save the Finder layout.
 Install it once with `brew install create-dmg` and run the script in a macOS

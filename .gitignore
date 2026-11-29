@@ -45,6 +45,9 @@ videos/**/renders/
 # Xcode user data
 ios/**/xcuserdata/
 ios/**/*.xcuserstate
+safari/**/xcuserdata/
+safari/node_modules/
+ios/qa/__pycache__/
 
 # HyperFrames check output
 .hyperframes/

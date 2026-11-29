@@ -7,7 +7,7 @@
 
 ## Сборка и тесты
 
-Нужны macOS 14+, Xcode Command Line Tools и Ollama для локальных моделей.
+Нужны macOS 14+, Xcode 26.4+ и Ollama для локальных моделей.
 
 ```bash
 swift test

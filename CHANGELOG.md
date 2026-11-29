@@ -4,6 +4,24 @@ All notable changes to DeepL-oFM. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.7] (2026-11-29)
+
+### macOS and iOS
+
+- Translate installed Apple languages locally on macOS/iOS26+, with configured providers when unavailable. Explicit style/tone and writing remain with the selected model.
+- Safari translates the current screen plus20% margins and continues while scrolling, shows progress, remembers the target language and preserves links/emphasis with validated contextual text runs.
+- Safari backup recovery retries the primary after backup errors and after20 backup requests.
+- iPhone system translation accepts late selected text, expands the sheet and starts once automatically. Messages workflow confirmed on the updated physical iPhone (iOS build18).
+- The standard Mac installer now includes the Safari extension.
+
+### Українською
+
+- Локальний переклад встановленими мовами Apple на macOS/iOS26+ із переходом до налаштованих сервісів. Явний стиль, тон і редагування виконує вибрана модель.
+- Safari перекладає поточний екран із запасом20%, продовжує під час прокручування, показує прогрес, запам’ятовує мову й зберігає посилання та виділення через перевірені контекстні фрагменти.
+- Після помилки резервного сервісу та після20 звернень перевіряється основний.
+- Системне вікно iPhone приймає відкладений текст, розгортається та автоматично запускає один переклад. Роботу з Повідомленнями підтверджено користувачем на фізичному iPhone зі збіркою18.
+- Стандартний інсталятор Mac тепер містить розширення Safari.
+
 ## [2.0.6] (2026-11-24)
 
 - Find a language as you type its name or short code. The list follows the

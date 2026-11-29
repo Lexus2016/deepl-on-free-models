@@ -24,7 +24,7 @@ struct ContentView: View {
     }
 
     private var needsSetup: Bool {
-        settings.needsAPIKey && settings.snapshot.apiKey.isEmpty
+        settings.needsAPIKey && settings.snapshot.apiKey.isEmpty && !(settings.preferLocalTranslation && AppleTranslationEngine.isSupported && settings.style == .auto && settings.tone == .standard)
     }
 
     var body: some View {
@@ -143,7 +143,7 @@ struct ContentView: View {
                 targetCode: configuration.target.code,
                 style: configuration.style,
                 tone: configuration.tone,
-                engine: configuration.provider.title + " · " + configuration.backend.model,
+                engine: model.engineTitle ?? (configuration.provider.title + " · " + configuration.backend.model),
                 durationMs: duration
             ))
         }

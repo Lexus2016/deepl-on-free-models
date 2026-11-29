@@ -2,6 +2,7 @@ import Foundation
 
 @MainActor
 final class TranslationModel: ObservableObject {
+    @Published private(set) var engineTitle: String?
     @Published var sourceText = ""
     @Published var translatedText = ""
     private(set) var plainText = ""
@@ -16,7 +17,9 @@ final class TranslationModel: ObservableObject {
     @Published var durationMs: Int?
     @Published var tokensPerSecond: Double?
 
-    private let service = TranslationService()
+    private let service: TranslationService
+
+    init(service: TranslationService = TranslationService()) { self.service = service }
     private var task: Task<Void, Never>?
     private var detectionTask: Task<Void, Never>?
 
@@ -50,6 +53,7 @@ final class TranslationModel: ObservableObject {
             renderedText = AttributedString()
         }
         errorMessage = nil
+        engineTitle = nil
         durationMs = nil
         completed = 0
         total = 0
@@ -67,11 +71,6 @@ final class TranslationModel: ObservableObject {
         let language = configuration.interfaceLanguage
         invalidateResult()
         detectionTask?.cancel()
-
-        if configuration.provider.requiresKey, configuration.apiKey.isEmpty {
-            errorMessage = L10n.t("Add your API key in Settings.", language)
-            return
-        }
 
         isTranslating = true
         let source = Language.with(code: sourceCode)
@@ -99,6 +98,8 @@ final class TranslationModel: ObservableObject {
                 for try await event in stream {
                     if Task.isCancelled { return }
                     switch event {
+                    case .engine(let title):
+                        self.engineTitle = title
                     case .chunk(let piece):
                         buffer += piece
                     case .stats(let speed):
@@ -128,8 +129,9 @@ final class TranslationModel: ObservableObject {
                     )
                 }
             } catch {
-                guard !Task.isCancelled, !(error is CancellationError) else { return }
+                guard !Task.isCancelled else { return }
                 self.isTranslating = false
+                if error is CancellationError { return }
                 self.errorMessage = (error as? TranslationError)?.message(language) ?? error.localizedDescription
             }
         }

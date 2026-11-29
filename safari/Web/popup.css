@@ -1,0 +1,24 @@
+:root { color-scheme: light dark; font: 14px -apple-system,BlinkMacSystemFont,sans-serif; color: light-dark(#172b3a,#edf3f6); background: light-dark(#fafbfc,#18232a); -webkit-font-smoothing: antialiased; }
+* { box-sizing: border-box; }
+/* Give Safari an intrinsic size before its popover viewport exists.
+   Задаємо Safari власний розмір до створення вікна панелі. */
+html, body { margin: 0; width: 320px; min-width: 320px; min-height: 360px; background: light-dark(#fafbfc,#18232a); }
+@media (pointer: coarse) { html, body { width: 100%; min-width: 0; } }
+main { padding: 20px; }
+h1 { margin: 0 0 8px; font-size: 21px; letter-spacing: -.35px; }
+p { line-height: 1.45; text-wrap: pretty; }
+header p { margin: 0 0 20px; }
+label { display: block; margin-bottom: 7px; font-weight: 600; }
+select, button { width: 100%; min-height: 44px; border-radius: 9px; font: inherit; }
+select { padding: 9px; border: 1px solid light-dark(#ccd4db,#53646e); background: light-dark(white,#24343e); color: inherit; }
+button { padding: 10px 12px; border: 0; background: light-dark(#e7edf1,#30434f); color: inherit; cursor: pointer; transition: opacity .15s, transform .15s; }
+button:active { transform: scale(.98); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: #087db7; color: white; font-weight: 600; }
+button:focus-visible,select:focus-visible { outline: 2px solid #269bd2; outline-offset: 3px; }
+.secondary { display: flex; gap: 8px; margin-top: 8px; }
+[hidden] { display: none !important; }
+#provider, #notice { color: light-dark(#50616d,#b3c1ca); font-size: 12px; }
+#status { font-variant-numeric: tabular-nums; margin-bottom: 0; min-height: 20px; }
+#notice { margin-bottom: 0; }
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }

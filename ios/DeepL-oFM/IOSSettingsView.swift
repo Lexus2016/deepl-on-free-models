@@ -53,6 +53,12 @@ struct IOSSettingsView: View {
                 }
 
                 Section {
+                    if AppleTranslationEngine.isSupported {
+                        Toggle(L10n.t("Prefer local Apple translation", language), isOn: $settings.preferLocalTranslation)
+                        Text(L10n.t("Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.", language))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+
                     Picker(L10n.t("Interface language", language), selection: $settings.interfaceLanguage) {
                         ForEach(AppLanguage.allCases) { item in
                             Text(item.pickerTitle(current: settings.interfaceLanguage))

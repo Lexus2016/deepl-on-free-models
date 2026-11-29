@@ -14,7 +14,7 @@ enum BackendKind: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-struct BackendConfig: Sendable, Equatable {
+struct BackendConfig: Sendable, Equatable, Codable {
     var kind: BackendKind
     var baseURL: String
     var model: String
@@ -25,6 +25,7 @@ struct BackendConfig: Sendable, Equatable {
     var repetitionPenalty: Double
     var contextWindow: Int
     var requiresAPIKey = false
+    var preferLocalTranslation: Bool? = nil
 
     func usesSameEndpoint(as other: Self) -> Bool {
         kind == other.kind && baseURL == other.baseURL && model == other.model && apiKey == other.apiKey

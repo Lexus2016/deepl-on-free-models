@@ -1,0 +1,71 @@
+name: DeepL-oFM-Safari
+options:
+  deploymentTarget:
+    macOS: "14.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    MARKETING_VERSION: "2.0.7"
+    CURRENT_PROJECT_VERSION: "20"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""
+    ENABLE_HARDENED_RUNTIME: YES
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: "2.10.1"
+targets:
+  DeepL-oFM:
+    type: application
+    platform: macOS
+    sources:
+      - path: ../Sources/HyMT
+      - path: Mac/AppIcon.icns
+        buildPhase: resources
+    dependencies:
+      - package: Sparkle
+      - target: SafariExtensionMac
+        embed: true
+        link: false
+    settings:
+      base:
+        PRODUCT_NAME: DeepL-oFM
+        PRODUCT_BUNDLE_IDENTIFIER: ua.admin.hymt
+        INFOPLIST_FILE: ../Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Mac/Host.entitlements
+        COMBINE_HIDPI_IMAGES: YES
+  SafariExtensionMac:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Native
+        excludes: [Info.plist]
+      - path: Web
+        buildPhase: resources
+      - path: ../Sources/HyMT/Models/BackendConfig.swift
+      - path: ../Sources/HyMT/Models/Language.swift
+      - path: ../Sources/HyMT/Models/Prompt.swift
+      - path: ../Sources/HyMT/Models/Provider.swift
+      - path: ../Sources/HyMT/Services/AppleTranslationEngine.swift
+      - path: ../Sources/HyMT/Services/TranslationService.swift
+      - path: ../Sources/HyMT/Services/SafariTranslationBridge.swift
+      - path: ../Sources/HyMT/Support/SystemTranslationSettings.swift
+      - path: ../Sources/HyMT/Support/Localization.swift
+      - path: ../Sources/HyMT/Support/TokenRestorer.swift
+      - path: ../Sources/HyMT/Support/OutputSanitizer.swift
+      - path: ../Sources/HyMT/Support/MarkdownDetector.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ua.admin.hymt.safari
+        INFOPLIST_FILE: Native/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Mac/Extension.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+schemes:
+  DeepL-oFM:
+    build:
+      targets:
+        DeepL-oFM: all
