@@ -9,7 +9,7 @@ enum TokenRestorer {
     // The trailing lookahead must allow a sentence period: `Hy-MT2.` at the
     // end of a sentence is the same protected token as `Hy-MT2 ` in the
     // middle. The dot is not part of the token and stays in the translation.
-    private static let pattern = #"(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})|(?:https?://[^\s)\]>"']+)|(?:(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+(?:com|ai|org|io|dev|net|app|co|ua|me|info|biz|xyz|tech|cloud|pro)\b(?:/[^\s)\]]*)?)|(?:`[^`\n]+`)|(?<![A-Za-z0-9._-])[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*(?![A-Za-z0-9_-])|(?<![A-Za-z0-9._-])(?=[A-Za-z0-9.-]*\d)[A-Za-z][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)+(?![A-Za-z0-9_-])"#
+    private static let pattern = #"(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})|(?:https?://[^\s)\]>"']+)|(?:(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+(?:com|ai|org|io|dev|net|app|co|ua|me|info|biz|xyz|tech|cloud|pro)\b(?:/[^\s)\]]*)?)|(?:`[^`\n]+`)|(?<![A-Za-z0-9._-])[A-Za-z0-9][A-Za-z0-9._-]*\\*/[A-Za-z0-9][A-Za-z0-9._:-]*(?![A-Za-z0-9_-])|(?<![A-Za-z0-9._-])(?=[A-Za-z0-9.-]*\d)[A-Za-z][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)+(?![A-Za-z0-9_-])"#
 
     private static let trailingPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?", "…"]
 

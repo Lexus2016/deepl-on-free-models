@@ -1,13 +1,16 @@
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
-const {chromium} = require('playwright');
+const {chromium, webkit} = require('playwright');
+const engineName = process.env.PLAYWRIGHT_BROWSER || 'chromium';
+const engine = {chromium, webkit}[engineName];
+if (!engine) throw new Error('Unsupported browser engine / Непідтримуваний рушій браузера');
 const path = require('node:path');
 const http = require('node:http');
 const fs = require('node:fs/promises');
 
 let browser, server, origin;
 before(async () => {
-  browser = await chromium.launch({headless: true});
+  browser = await engine.launch({headless: true});
   server = http.createServer((request, response) => {
     response.writeHead(200, {'Content-Type': 'text/html'});
     response.end('<!doctype html><html><body></body></html>');
@@ -20,8 +23,9 @@ after(async () => {
   await new Promise(resolve => server?.close(resolve));
 });
 
-async function setup(html, translate = async text => text.toUpperCase()) {
-  const page = await browser.newPage();
+async function setup(html, translate = async text => text.toUpperCase(), options = {}) {
+  const page = await browser.newPage(options.mobile ? {viewport:{width:320,height:640},isMobile:true,hasTouch:true} : {});
+  if (options.clock) await page.clock.install({time:new Date('2026-01-01T00:00:00Z')});
   await page.goto(origin);
   await page.setContent(html);
   const calls = [];
@@ -43,10 +47,120 @@ async function setup(html, translate = async text => text.toUpperCase()) {
       }
     }};
   });
+  if (options.clock) await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'));
+  if (options.captureProgressShadow) await page.evaluate(() => {
+    // Keep the production root closed; retain a test-only reference for real pointer actions.
+    // Робочий корінь залишається закритим; тест зберігає посилання для справжніх натискань.
+    const attach = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function(options) {
+      const root = attach.call(this, options);
+      if (this.hasAttribute('data-deepl-ofm-progress')) globalThis.__progressRoot = root;
+      return root;
+    };
+  });
   await page.addScriptTag({path: path.join(__dirname, '../Web/content.js')});
   const command = operation => page.evaluate(operation => { for (const listener of __listeners) { const result = listener({type: 'page-v2', operation, target: 'uk', language: 'uk'}); if (result !== undefined) return result; } }, operation);
   return {page, calls, command};
 }
+
+async function advanceUntil(page, predicate) {
+  for(let tick=0;tick<100;tick++){
+    if(await page.evaluate(predicate))return;
+    await page.clock.runFor(10);
+  }
+  assert.fail('State did not converge under controlled time / Стан не завершився за керованим часом');
+}
+
+async function clickProgressAction(page, close = false) {
+  const point = await page.evaluate(close => {
+    const button = __progressRoot.querySelector(close ? '.close' : 'button:not(.close)');
+    const rect = button.getBoundingClientRect();
+    return {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2};
+  }, close);
+  await page.mouse.click(point.x, point.y);
+}
+
+test('progress retries errors without retranslating completed text and hides when done / Повторює лише помилки й ховається після завершення',async()=>{
+  for(const error of ['connection','translation']){
+    let count=0;
+    const {page,calls,command}=await setup('<p>First</p><p>Second</p>',async text=>++count===2?{error}:text.toUpperCase(),{captureProgressShadow:true});
+    try{
+      await command('start');
+      await page.waitForFunction(()=>__deepLOFMPage.status().failed===1 && ['error','done'].includes(__deepLOFMPage.status().phase));
+      await page.waitForFunction(()=>!__progressRoot.querySelector('button:not(.close)').hidden);
+      assert.equal(await page.locator('[data-deepl-ofm-progress]').isVisible(),true);
+      assert.equal(await page.locator('p').first().textContent(),'FIRST');
+      await fs.mkdir(path.join(__dirname,'../../build/safari-setup'),{recursive:true});
+      await page.screenshot({path:path.join(__dirname,`../../build/safari-setup/${engineName}-${error}-badge.png`)});
+      await clickProgressAction(page);await settled(page);
+      await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-deepl-ofm-progress]')).display==='none');
+      assert.deepEqual(calls.map(call=>call.text),['First','Second','Second']);
+      assert.equal(await page.locator('p').last().textContent(),'SECOND');
+    }finally{await page.close()}
+  }
+});
+
+test('closing progress preserves translation and scrolling shows only unfinished work / Закриття плашки не зупиняє переклад',async()=>{
+  const pending=[];
+  const {page,calls,command}=await setup('<style>body{height:3000px}p{position:absolute;left:20px}#next{top:1300px}</style><p>First</p><p id="next">Second</p>',text=>new Promise(resolve=>pending.push(()=>resolve(text.toUpperCase()))),{captureProgressShadow:true});
+  try{
+    await command('start');await page.waitForFunction(()=>__deepLOFMPage.status().phase==='running');
+    for(let tick=0;tick<100&&!pending.length;tick++)await page.waitForTimeout(10);
+    assert.equal(pending.length,1);
+    await clickProgressAction(page,true);
+    const badge=page.locator('[data-deepl-ofm-progress]');
+    assert.equal(await badge.isVisible(),false);assert.equal((await command('status')).active,true);
+    pending.shift()();await settled(page);assert.equal(await badge.isVisible(),false);
+    await page.evaluate(()=>scrollTo(0,1200));
+    for(let tick=0;tick<100&&!pending.length;tick++)await page.waitForTimeout(10);
+    assert.equal(pending.length,1);
+    assert.equal(await badge.isVisible(),true);
+    pending.shift()();await settled(page);
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-deepl-ofm-progress]')).display==='none');
+    assert.equal(calls.length,2);
+    await command('restore');assert.equal(await badge.count(),0);
+  }finally{await page.close()}
+});
+
+test('mobile error badge fits, hides stopped progress and supports keyboard retry / Мобільна плашка й повтор із клавіатури',async()=>{
+  let failed=true;
+  const {page,calls,command}=await setup('<meta name="viewport" content="width=device-width,initial-scale=1"><p>First</p>',async text=>{if(failed){failed=false;return {error:'connection'}}return text.toUpperCase()},{captureProgressShadow:true,mobile:true});
+  try{
+    await page.evaluate(()=>__listeners[0]({type:'page-v2',operation:'start',target:'uk',language:'en'}));
+    await page.waitForFunction(()=>__deepLOFMPage.status().phase==='error');
+    const layout=await page.evaluate(()=>{
+      const retry=__progressRoot.querySelector('button:not(.close)'),close=__progressRoot.querySelector('.close');
+      const rect=document.querySelector('[data-deepl-ofm-progress]').getBoundingClientRect();
+      return {label:retry.textContent,close:close.getAttribute('aria-label'),buttonHeight:close.getBoundingClientRect().height,left:rect.left,right:rect.right,width:innerWidth,progress:getComputedStyle(__progressRoot.querySelector('progress')).display};
+    });
+    assert.equal(layout.label,'Retry');assert.equal(layout.close,'Hide translation progress');
+    assert.ok(layout.buttonHeight>=44&&layout.left>=0&&layout.right<=layout.width);
+    assert.equal(layout.progress,'none');
+    await page.screenshot({path:path.join(__dirname,`../../build/safari-setup/${engineName}-mobile-badge.png`)});
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(()=>__progressRoot.activeElement===__progressRoot.querySelector('button:not(.close)')),true);
+    await page.keyboard.press('Enter');await settled(page);
+    assert.equal(calls.length,2);assert.equal(await page.locator('[data-deepl-ofm-progress]').isVisible(),false);
+    await command('restore');
+  }finally{await page.close()}
+});
+
+test('retry after a scan exception keeps completed units even without failed requests / Повтор після помилки обходу зберігає готовий текст',async()=>{
+  const {page,calls,command}=await setup('<p>First</p>',undefined,{captureProgressShadow:true});
+  try{
+    await command('start');await settled(page);
+    await page.evaluate(()=>{
+      const createRange=document.createRange.bind(document);let fail=true;
+      document.createRange=()=>{if(fail){fail=false;throw new Error('Synthetic range failure / Штучна помилка області')}return createRange()};
+      const p=document.createElement('p');p.textContent='Second';document.body.append(p);
+    });
+    await page.waitForFunction(()=>__deepLOFMPage.status().phase==='error');
+    assert.equal((await command('status')).failed,0);
+    await clickProgressAction(page);await settled(page);
+    assert.deepEqual(calls.map(call=>call.text),['First','Second']);
+    assert.equal(await page.locator('p').first().textContent(),'FIRST');
+  }finally{await page.close()}
+});
 
 test('manual page translation preserves DOM, whitespace, links and protected text / Переклад зберігає структуру та захищені поля', async () => {
   const {page, calls, command} = await setup(`
@@ -201,7 +315,7 @@ test('one failed fragment does not prevent later translations / Одна пом�
     text === 'Deuxième' ? {error: 'translation'} : text.toUpperCase());
   try {
     await command('start');
-    await page.waitForFunction(() => __deepLOFMPage.status().phase === 'done');
+    await page.waitForFunction(() => __deepLOFMPage.status().phase === 'done' && __deepLOFMPage.status().completed === 2 && __deepLOFMPage.status().failed === 1);
     assert.equal(calls.length, 3);
     assert.equal((await command('status')).failed, 1);
     assert.equal(await page.locator('p').nth(2).textContent(), 'TROISIÈME');
@@ -256,6 +370,25 @@ test('rate-limit retries are bounded and long quota waits stop immediately / П�
       assert.equal(await page.locator('p').textContent(),'Bonjour');
     }finally{await page.close()}
   }
+});
+
+test('default quota delays are exactly15,30,60 seconds without early requests / Точні паузи без ранніх запитів',async()=>{
+  const {page,calls,command}=await setup('<p>Bonjour</p>',async()=>({error:'rateLimited'}),{clock:true});
+  try{
+    await command('start');
+    for(const [index,seconds] of [15,30,60].entries()){
+      const attempt=index+1;
+      await advanceUntil(page,()=>__deepLOFMPage.status().phase==='waiting');
+      const state=await command('status');assert.equal(state.retryAttempt,attempt);
+      const remaining=await page.evaluate(()=>__deepLOFMPage.status().retryAt-Date.now());
+      assert.ok(remaining>seconds*1000-1000 && remaining<=seconds*1000);
+      const count=calls.length;await page.clock.runFor(remaining-1);assert.equal(calls.length,count);
+      await page.clock.runFor(1);
+      if(attempt<3)await advanceUntil(page,()=>__deepLOFMPage.status().phase==='waiting');
+    }
+    await advanceUntil(page,()=>__deepLOFMPage.status().phase==='error');
+    assert.equal(calls.length,4);
+  }finally{await page.close()}
 });
 
 test('stop and navigation cancel a pending quota retry / Зупинка й перехід скасовують повтор після ліміту',async()=>{
@@ -360,6 +493,23 @@ test('more than3000 offscreen nodes cannot block the current viewport / Бага
   try{await command('start');await settled(page);assert.equal(calls.length,1);assert.equal(await page.locator('p').first().textContent(),'BONJOUR VISIBLE')}finally{await page.close()}
 });
 
+test('stopping a large scan prevents every provider request / Зупинка великого сканування скасовує всі запити',async()=>{
+  const {page,calls}=await setup('<p>Bonjour visible</p><div style="position:absolute;top:5000px">'+Array.from({length:10000},()=>'<p>Bonjour loin</p>').join('')+'</div>');
+  try{
+    const initialLabel=await page.evaluate(()=>{
+      for(const listener of __listeners)listener({type:'page-v2',operation:'start',target:'uk',language:'uk'});
+      const label=document.querySelector('[data-deepl-ofm-progress]')?.getAttribute('aria-label');
+      for(const listener of __listeners)listener({type:'page-v2',operation:'stop'});
+      return label;
+    });
+    assert.match(initialLabel,/Перевіряю текст/);
+    await page.waitForTimeout(200);
+    assert.equal(calls.length,0);
+    assert.equal(await page.locator('p').first().textContent(),'Bonjour visible');
+    assert.equal(await page.evaluate(()=>__deepLOFMPage.status().phase),'stopped');
+  }finally{await page.close()}
+});
+
 test('restoring while a response is pending discards it and ends observation / Відновлення відкидає пізню відповідь', async () => {
   let complete,notify;const started=new Promise(resolve=>notify=resolve);
   const {page,calls,command}=await setup('<p>Bonjour</p>',()=>{notify();return new Promise(resolve=>complete=resolve)});
@@ -462,7 +612,7 @@ test('an old injected object cannot prevent the new engine from loading / Ста
     });
     await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
     await command('start');await settled(page);
-    assert.equal((await command('status')).version,'1.0.8');assert.equal(calls.length,1);
+    assert.equal((await command('status')).version,'1.0.10');assert.equal(calls.length,1);
     await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
     assert.equal(await page.evaluate(()=>__listeners.length),2);
   }finally{await page.close()}
@@ -547,7 +697,12 @@ test('popup requires a click, shows provider disclosure and fits mobile / Вік
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await fs.mkdir(path.join(__dirname, '../../build/safari-evidence'), {recursive: true});
     await page.screenshot({path: path.join(__dirname, '../../build/safari-evidence/popup-uk-mobile.png')});
-    await page.locator('#translate').click();
+    // The main action must also be reachable and usable with the keyboard.
+    // Основна дія має бути доступною та придатною до запуску з клавіатури.
+    await page.locator('#target').focus();
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'translate');
+    await page.keyboard.press('Enter');
     assert.equal(await page.evaluate(() => __injections), 1);
   } finally { await page.close(); }
 });
@@ -722,4 +877,32 @@ test('popup explains local-first routing and labels the active local engine / П
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.screenshot({path:path.join(__dirname,'../../build/apple-context-implementation/local-popup.png')});
   }finally{await page.close()}
+});
+
+test('popup distinguishes scanning, waiting and continuation in both languages / Панель пояснює перевірку, паузу й продовження',async()=>{
+  for(const language of ['en','uk'])for(const phase of ['scanning','waiting','error']){
+    const page=await browser.newPage({viewport:{width:320,height:700}});
+    try{
+      await page.goto(origin);await page.setContent(await fs.readFile(path.join(__dirname,'../Web/popup.html'),'utf8'));
+      await page.addStyleTag({path:path.join(__dirname,'../Web/popup.css')});
+      await page.evaluate(({language,phase})=>{
+        const state={phase:phase==='scanning'?'running':phase,scanning:phase==='scanning',active:phase!=='error',hasTranslation:true,error:'connection',completed:1,total:2,retryAttempt:2,retryAt:Date.now()+30000,providerErrors:[{provider:'Groq',error:'rateLimited'},{provider:'Backup',error:'translation'}]};
+        globalThis.browser={storage:{local:{get:async()=>({}),set:async()=>{}}},runtime:{sendMessage:async()=>({provider:'Groq',target:'uk',language,ready:true,languages:[{code:'uk',name:'Українська'}]})},tabs:{query:async()=>[{id:1,url:'https://example.test'}],sendMessage:async()=>state},scripting:{executeScript:async()=>{}}};
+      },{language,phase});
+      await page.addScriptTag({path:path.join(__dirname,'../Web/popup.js')});
+      const status=page.locator('#status');
+      await page.waitForFunction(()=>document.querySelector('#status').textContent.length>0 && !document.querySelector('#restore').hidden);
+      if(phase==='scanning')assert.match(await status.textContent(),language==='uk'?/Перевіряю/:/Checking/);
+      if(phase==='waiting'){
+        assert.match(await status.textContent(),language==='uk'?/Продовжу через/:/Continuing in/);
+        assert.match(await status.textContent(),/Groq:/);assert.match(await status.textContent(),/Backup:/);
+      }
+      const button=page.locator('#translate');
+      if(phase==='error')assert.equal(await button.textContent(),language==='uk'?'Продовжити переклад':'Continue translation');
+      assert.equal(await button.isDisabled(),phase!=='error');
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await fs.mkdir(path.join(__dirname,'../../build/qa-audit/ui'),{recursive:true});
+      await page.screenshot({path:path.join(__dirname,`../../build/qa-audit/ui/${engineName}-${language}-${phase}.png`)});
+    }finally{await page.close()}
+  }
 });

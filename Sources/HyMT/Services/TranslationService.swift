@@ -400,7 +400,11 @@ final class TranslationService {
     /// A whole paragraph is translated once; run boundaries belong to the original DOM.
     /// Абзац перекладається разом; межі фрагментів належать початковій структурі сторінки.
     func translateWebpageRuns(_ runs: [String], target: Language, config: BackendConfig) async throws -> [String] {
-        let encoded = String(decoding: try JSONEncoder().encode(runs.enumerated().map { WebRun(id: $0.offset, text: $0.element) }), as: UTF8.self)
+        // Avoid teaching the model JSON's optional slash escaping inside identifiers.
+        // Не підказуємо моделі необов'язкове екранування риски всередині технічних назв.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let encoded = String(decoding: try encoder.encode(runs.enumerated().map { WebRun(id: $0.offset, text: $0.element) }), as: UTF8.self)
         let prompt = "Translate the following ordered text runs as ONE coherent paragraph into \(target.englishName). "
             + "Adjacent runs are parts of the same sentence separated only by existing links or emphasis. "
             + "Return ONLY a JSON array of objects with integer id and string text, exactly \(runs.count) objects with the original ids in the same order. "

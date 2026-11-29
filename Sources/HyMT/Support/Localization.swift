@@ -144,6 +144,17 @@ enum L10n {
     // MARK: - Tables
 
     private static let ukrainian: [String: String] = [
+        "Install extension in Safari": "Встановити розширення в Safari",
+        "Safari extension": "Розширення Safari",
+        "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "Розширення вже входить до DeepL-oFM. Увімкніть його в Safari, щоб перекладати вебсторінки.",
+        "Open Safari → Settings → Extensions.": "Відкрийте Safari → Параметри → Розширення.",
+        "Open Settings → Apps → Safari → Extensions.": "Відкрийте Параметри → Програми → Safari → Розширення.",
+        "Open Settings → Safari → Extensions.": "Відкрийте Параметри → Safari → Розширення.",
+        "Turn on DeepL-oFM and allow access to the websites you want to translate.": "Увімкніть DeepL-oFM і дозвольте доступ до сайтів, які хочете перекладати.",
+        "Open a webpage in Safari, choose DeepL-oFM in the extensions menu, select a language and press Translate page.": "Відкрийте вебсторінку в Safari, виберіть DeepL-oFM у меню розширень, виберіть мову й натисніть «Перекласти сторінку».",
+        "The extension updates with the app. Safari may ask you to approve new permissions after an update.": "Розширення оновлюється разом із програмою. Після оновлення Safari може попросити підтвердити нові дозволи.",
+        "Open Safari settings": "Відкрити параметри Safari",
+        "Could not open Safari settings. Open Safari → Settings → Extensions manually.": "Не вдалося відкрити параметри Safari. Відкрийте Safari → Параметри → Розширення вручну.",
         "Receiving selected text…": "Отримую вибраний текст…",
         "Prefer local Apple translation": "Спочатку локальний переклад Apple",
         "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Використовує встановлені мови для автоматичного стилю та звичайного тону. В інших випадках працює ваш сервіс. Мови автоматично не завантажуються.",
@@ -483,6 +494,17 @@ enum L10n {
     ]
 
     private static let russian: [String: String] = [
+        "Install extension in Safari": "Установить расширение в Safari",
+        "Safari extension": "Расширение Safari",
+        "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "Расширение уже входит в DeepL-oFM. Включите его в Safari для перевода веб-страниц.",
+        "Open Safari → Settings → Extensions.": "Откройте Safari → Настройки → Расширения.",
+        "Open Settings → Apps → Safari → Extensions.": "Откройте Настройки → Приложения → Safari → Расширения.",
+        "Open Settings → Safari → Extensions.": "Откройте Настройки → Safari → Расширения.",
+        "Turn on DeepL-oFM and allow access to the websites you want to translate.": "Включите DeepL-oFM и разрешите доступ к сайтам, которые хотите переводить.",
+        "Open a webpage in Safari, choose DeepL-oFM in the extensions menu, select a language and press Translate page.": "Откройте веб-страницу в Safari, выберите DeepL-oFM в меню расширений, выберите язык и нажмите «Перевести страницу».",
+        "The extension updates with the app. Safari may ask you to approve new permissions after an update.": "Расширение обновляется вместе с приложением. После обновления Safari может попросить подтвердить новые разрешения.",
+        "Open Safari settings": "Открыть настройки Safari",
+        "Could not open Safari settings. Open Safari → Settings → Extensions manually.": "Не удалось открыть настройки Safari. Откройте Safari → Настройки → Расширения вручную.",
         "Prefer local Apple translation": "Предпочитать локальный перевод Apple",
         "Receiving selected text…": "Получаю выбранный текст…",
         "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Использует установленные языки при автоматическом стиле и обычном тоне. В остальных случаях работает ваш сервис. Без автоматической загрузки языков.",
@@ -823,6 +845,17 @@ enum L10n {
 
 
     private static let german: [String: String] = [
+        "Install extension in Safari": "Erweiterung in Safari installieren",
+        "Safari extension": "Safari-Erweiterung",
+        "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "Die Erweiterung ist bereits in DeepL-oFM enthalten. Aktiviere sie in Safari, um Webseiten zu übersetzen.",
+        "Open Safari → Settings → Extensions.": "Öffne Safari → Einstellungen → Erweiterungen.",
+        "Open Settings → Apps → Safari → Extensions.": "Öffne Einstellungen → Apps → Safari → Erweiterungen.",
+        "Open Settings → Safari → Extensions.": "Öffne Einstellungen → Safari → Erweiterungen.",
+        "Turn on DeepL-oFM and allow access to the websites you want to translate.": "Aktiviere DeepL-oFM und erlaube den Zugriff auf die Websites, die du übersetzen möchtest.",
+        "Open a webpage in Safari, choose DeepL-oFM in the extensions menu, select a language and press Translate page.": "Öffne eine Webseite in Safari, wähle DeepL-oFM im Erweiterungsmenü, wähle eine Sprache und drücke „Seite übersetzen“.",
+        "The extension updates with the app. Safari may ask you to approve new permissions after an update.": "Die Erweiterung wird zusammen mit der App aktualisiert. Safari kann danach um neue Berechtigungen bitten.",
+        "Open Safari settings": "Safari-Einstellungen öffnen",
+        "Could not open Safari settings. Open Safari → Settings → Extensions manually.": "Die Safari-Einstellungen konnten nicht geöffnet werden. Öffne Safari → Einstellungen → Erweiterungen manuell.",
         "Prefer local Apple translation": "Lokale Apple-Übersetzung bevorzugen",
         "Receiving selected text…": "Ausgewählten Text empfangen…",
         "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Verwendet installierte Sprachen bei automatischem Stil und Standardton. Andernfalls wird Ihr Anbieter verwendet. Keine automatischen Downloads.",
@@ -1141,6 +1174,17 @@ enum L10n {
     ]
 
     private static let french: [String: String] = [
+        "Install extension in Safari": "Installer l’extension dans Safari",
+        "Safari extension": "Extension Safari",
+        "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "L’extension est déjà incluse dans DeepL-oFM. Activez-la dans Safari pour traduire les pages web.",
+        "Open Safari → Settings → Extensions.": "Ouvrez Safari → Réglages → Extensions.",
+        "Open Settings → Apps → Safari → Extensions.": "Ouvrez Réglages → Apps → Safari → Extensions.",
+        "Open Settings → Safari → Extensions.": "Ouvrez Réglages → Safari → Extensions.",
+        "Turn on DeepL-oFM and allow access to the websites you want to translate.": "Activez DeepL-oFM et autorisez l’accès aux sites que vous souhaitez traduire.",
+        "Open a webpage in Safari, choose DeepL-oFM in the extensions menu, select a language and press Translate page.": "Ouvrez une page web dans Safari, choisissez DeepL-oFM dans le menu des extensions, sélectionnez une langue et appuyez sur « Traduire la page ».",
+        "The extension updates with the app. Safari may ask you to approve new permissions after an update.": "L’extension est mise à jour avec l’app. Safari peut vous demander de nouvelles autorisations après une mise à jour.",
+        "Open Safari settings": "Ouvrir les réglages de Safari",
+        "Could not open Safari settings. Open Safari → Settings → Extensions manually.": "Impossible d’ouvrir les réglages de Safari. Ouvrez Safari → Réglages → Extensions manuellement.",
         "Prefer local Apple translation": "Privilégier la traduction locale Apple",
         "Receiving selected text…": "Réception du texte sélectionné…",
         "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Utilise les langues installées avec le style automatique et le ton par défaut. Sinon, utilise votre fournisseur. Aucun téléchargement automatique.",
@@ -1459,6 +1503,17 @@ enum L10n {
     ]
 
     private static let spanish: [String: String] = [
+        "Install extension in Safari": "Instalar extensión en Safari",
+        "Safari extension": "Extensión de Safari",
+        "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "La extensión ya está incluida en DeepL-oFM. Actívala en Safari para traducir páginas web.",
+        "Open Safari → Settings → Extensions.": "Abre Safari → Ajustes → Extensiones.",
+        "Open Settings → Apps → Safari → Extensions.": "Abre Ajustes → Apps → Safari → Extensiones.",
+        "Open Settings → Safari → Extensions.": "Abre Ajustes → Safari → Extensiones.",
+        "Turn on DeepL-oFM and allow access to the websites you want to translate.": "Activa DeepL-oFM y permite el acceso a los sitios que quieras traducir.",
+        "Open a webpage in Safari, choose DeepL-oFM in the extensions menu, select a language and press Translate page.": "Abre una página web en Safari, elige DeepL-oFM en el menú de extensiones, selecciona un idioma y pulsa «Traducir página».",
+        "The extension updates with the app. Safari may ask you to approve new permissions after an update.": "La extensión se actualiza con la app. Safari puede pedir nuevos permisos después de una actualización.",
+        "Open Safari settings": "Abrir ajustes de Safari",
+        "Could not open Safari settings. Open Safari → Settings → Extensions manually.": "No se pudieron abrir los ajustes de Safari. Abre Safari → Ajustes → Extensiones manualmente.",
         "Prefer local Apple translation": "Preferir la traducción local de Apple",
         "Receiving selected text…": "Recibiendo el texto seleccionado…",
         "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Usa los idiomas instalados con el estilo automático y el tono predeterminado. En los demás casos usa tu proveedor. Sin descargas automáticas.",
@@ -1777,6 +1832,17 @@ enum L10n {
     ]
 
     private static let polish: [String: String] = [
+        "Install extension in Safari": "Zainstaluj rozszerzenie w Safari",
+        "Safari extension": "Rozszerzenie Safari",
+        "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "Rozszerzenie jest już częścią DeepL-oFM. Włącz je w Safari, aby tłumaczyć strony internetowe.",
+        "Open Safari → Settings → Extensions.": "Otwórz Safari → Ustawienia → Rozszerzenia.",
+        "Open Settings → Apps → Safari → Extensions.": "Otwórz Ustawienia → Aplikacje → Safari → Rozszerzenia.",
+        "Open Settings → Safari → Extensions.": "Otwórz Ustawienia → Safari → Rozszerzenia.",
+        "Turn on DeepL-oFM and allow access to the websites you want to translate.": "Włącz DeepL-oFM i zezwól na dostęp do witryn, które chcesz tłumaczyć.",
+        "Open a webpage in Safari, choose DeepL-oFM in the extensions menu, select a language and press Translate page.": "Otwórz stronę w Safari, wybierz DeepL-oFM w menu rozszerzeń, wybierz język i naciśnij „Przetłumacz stronę”.",
+        "The extension updates with the app. Safari may ask you to approve new permissions after an update.": "Rozszerzenie aktualizuje się wraz z aplikacją. Po aktualizacji Safari może poprosić o nowe uprawnienia.",
+        "Open Safari settings": "Otwórz ustawienia Safari",
+        "Could not open Safari settings. Open Safari → Settings → Extensions manually.": "Nie udało się otworzyć ustawień Safari. Otwórz Safari → Ustawienia → Rozszerzenia ręcznie.",
         "Prefer local Apple translation": "Preferuj lokalne tłumaczenie Apple",
         "Receiving selected text…": "Odbieranie zaznaczonego tekstu…",
         "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Używa zainstalowanych języków przy automatycznym stylu i domyślnym tonie. W pozostałych przypadkach korzysta z wybranej usługi. Bez automatycznego pobierania.",
@@ -2095,6 +2161,17 @@ enum L10n {
     ]
 
     private static let portuguese: [String: String] = [
+        "Install extension in Safari": "Instalar extensão no Safari",
+        "Safari extension": "Extensão do Safari",
+        "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "A extensão já está incluída no DeepL-oFM. Ative-a no Safari para traduzir páginas web.",
+        "Open Safari → Settings → Extensions.": "Abra Safari → Definições → Extensões.",
+        "Open Settings → Apps → Safari → Extensions.": "Abra Definições → Aplicações → Safari → Extensões.",
+        "Open Settings → Safari → Extensions.": "Abra Definições → Safari → Extensões.",
+        "Turn on DeepL-oFM and allow access to the websites you want to translate.": "Ative o DeepL-oFM e permita o acesso aos sites que pretende traduzir.",
+        "Open a webpage in Safari, choose DeepL-oFM in the extensions menu, select a language and press Translate page.": "Abra uma página no Safari, escolha DeepL-oFM no menu de extensões, selecione um idioma e prima «Traduzir página».",
+        "The extension updates with the app. Safari may ask you to approve new permissions after an update.": "A extensão é atualizada com a aplicação. O Safari pode pedir novas permissões após uma atualização.",
+        "Open Safari settings": "Abrir definições do Safari",
+        "Could not open Safari settings. Open Safari → Settings → Extensions manually.": "Não foi possível abrir as definições do Safari. Abra Safari → Definições → Extensões manualmente.",
         "Prefer local Apple translation": "Preferir a tradução local da Apple",
         "Receiving selected text…": "A receber o texto selecionado…",
         "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Utiliza os idiomas instalados com estilo automático e tom predefinido. Caso contrário, utiliza o seu fornecedor. Sem transferências automáticas.",
@@ -2413,6 +2490,17 @@ enum L10n {
     ]
 
     private static let italian: [String: String] = [
+        "Install extension in Safari": "Installa estensione in Safari",
+        "Safari extension": "Estensione Safari",
+        "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "L’estensione è già inclusa in DeepL-oFM. Attivala in Safari per tradurre le pagine web.",
+        "Open Safari → Settings → Extensions.": "Apri Safari → Impostazioni → Estensioni.",
+        "Open Settings → Apps → Safari → Extensions.": "Apri Impostazioni → App → Safari → Estensioni.",
+        "Open Settings → Safari → Extensions.": "Apri Impostazioni → Safari → Estensioni.",
+        "Turn on DeepL-oFM and allow access to the websites you want to translate.": "Attiva DeepL-oFM e consenti l’accesso ai siti che vuoi tradurre.",
+        "Open a webpage in Safari, choose DeepL-oFM in the extensions menu, select a language and press Translate page.": "Apri una pagina web in Safari, scegli DeepL-oFM nel menu delle estensioni, seleziona una lingua e premi «Traduci pagina».",
+        "The extension updates with the app. Safari may ask you to approve new permissions after an update.": "L’estensione si aggiorna insieme all’app. Safari potrebbe richiedere nuove autorizzazioni dopo un aggiornamento.",
+        "Open Safari settings": "Apri impostazioni di Safari",
+        "Could not open Safari settings. Open Safari → Settings → Extensions manually.": "Impossibile aprire le impostazioni di Safari. Apri Safari → Impostazioni → Estensioni manualmente.",
         "Prefer local Apple translation": "Preferisci la traduzione locale Apple",
         "Receiving selected text…": "Ricezione del testo selezionato…",
         "Uses installed languages for automatic style and default tone. Otherwise uses your provider. No automatic downloads.": "Usa le lingue installate con lo stile automatico e il tono predefinito. Negli altri casi usa il tuo fornitore. Nessun download automatico.",

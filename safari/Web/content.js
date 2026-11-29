@@ -1,13 +1,15 @@
 /* Reversible, viewport-driven translation in Safari's isolated extension world.
    Зворотний переклад області екрана в ізольованому середовищі Safari. */
 (() => {
-  const version = "1.0.8";
+  const version = "1.0.10";
   if (globalThis.__deepLOFMPage?.version === version) return;
   globalThis.__deepLOFMPage?.dispose?.();
   const excluded = "script,style,noscript,textarea,input:not([type=button],[type=submit],[type=reset]),select,option,pre,code,kbd,samp,svg,math,iframe,canvas,video,audio,object,embed,[contenteditable]:not([contenteditable='false']),[translate='no'],[aria-hidden='true'],.notranslate,template";
   let generation = 0, timer = null, observer = null, positionTimer = null, retryTimer = null, countdownTimer = null, target, pageURL, indicator = null, indicatorText = null, indicatorMeter = null;
   let interfaceLanguage = navigator.language.startsWith("uk") ? "uk" : "en", positionKey = "", dirty = false;
+  let indicatorDismissed = false, indicatorRetry = null, indicatorClose = null;
   const scrollers = new Set();
+  const scanCheckpoint = Symbol("scan-checkpoint");
   let records = new Map();
   let observedRoots = new WeakSet();
   function observeRoot(root) {
@@ -15,7 +17,7 @@
     observer.observe(root, {subtree: true, childList: true, characterData: true, attributes: true});
     observedRoots.add(root);
   }
-  const initialState = () => ({phase: "idle", active: false, local: false, usingFallback: false, fallbackRequests: 0, fallbackProvider: "", completed: 0, total: 0, skipped: 0, failed: 0, error: null, providerErrors: [], retryAttempt: 0, retryAt: 0, block: {completed: 0, total: 0, failed: 0}});
+  const initialState = () => ({phase: "idle", active: false, scanning: false, local: false, usingFallback: false, fallbackRequests: 0, fallbackProvider: "", completed: 0, total: 0, skipped: 0, failed: 0, error: null, providerErrors: [], retryAttempt: 0, retryAt: 0, block: {completed: 0, total: 0, failed: 0}});
   let state = initialState();
   const status = () => ({...state, version, hasTranslation: [...records.values()].some(record => record.parts.some(part => part.translated !== null))});
   globalThis.__deepLOFMPage = {status, version, dispose() {
@@ -35,16 +37,42 @@
       indicator.setAttribute("translate", "no");
       indicator.setAttribute("role", "status");
       indicator.setAttribute("aria-live", "polite");
-      indicator.style.cssText = "all:initial!important;position:fixed!important;right:12px!important;bottom:calc(12px + env(safe-area-inset-bottom, 0px))!important;z-index:2147483647!important;width:260px!important;max-width:calc(100vw - 24px)!important;pointer-events:none!important";
+      indicator.style.cssText = "all:initial!important;position:fixed!important;right:12px!important;bottom:calc(12px + env(safe-area-inset-bottom, 0px))!important;z-index:2147483647!important;width:300px!important;max-width:calc(100vw - 24px)!important;pointer-events:none!important";
       const shadow = indicator.attachShadow({mode: "closed"});
       const style = document.createElement("style");
-      style.textContent = ":host{color-scheme:light dark}div{font:13px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;padding:12px 14px;border-radius:12px;background:#18313f;color:#fff;box-shadow:0 3px 18px #0003}progress{display:block;width:100%;height:5px;margin-top:8px;accent-color:#56c4ef}";
+      style.textContent = ":host{color-scheme:light dark}.card{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;font:13px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;padding:12px 14px;border-radius:12px;background:#18313f;color:#fff;box-shadow:0 3px 18px #0003;overflow-wrap:anywhere}.actions{display:flex;flex-direction:column;align-items:flex-end;gap:6px}button{pointer-events:auto;min-width:32px;min-height:32px;border:1px solid #ffffff55;border-radius:6px;background:#ffffff12;color:#fff;font:12px -apple-system,BlinkMacSystemFont,sans-serif;cursor:pointer}button:focus-visible{outline:2px solid #56c4ef;outline-offset:2px}.close{font-size:20px}button[hidden],progress[hidden]{display:none!important}@media(pointer:coarse){button{min-width:44px;min-height:44px}}progress{display:block;width:100%;height:5px;margin-top:8px;accent-color:#56c4ef}";
       const card = document.createElement("div");
+      card.className = "card";
       indicatorText = document.createElement("span"); indicatorMeter = document.createElement("progress");
-      card.append(indicatorText, indicatorMeter); shadow.append(style, card);
+      const content = document.createElement("div"), actions = document.createElement("div");
+      actions.className = "actions";
+      indicatorRetry = document.createElement("button"); indicatorClose = document.createElement("button");
+      indicatorRetry.type = indicatorClose.type = "button";
+      indicatorClose.className = "close"; indicatorClose.textContent = "×";
+      indicatorRetry.addEventListener("click", event => {
+        event.stopPropagation();
+        if (!["running", "waiting"].includes(state.phase)) start(target, interfaceLanguage);
+      });
+      indicatorClose.addEventListener("click", event => {
+        event.stopPropagation(); indicatorDismissed = true; paint();
+      });
+      actions.append(indicatorRetry, indicatorClose); content.append(indicatorText, indicatorMeter);
+      card.append(content, actions); shadow.append(style, card);
       document.documentElement.append(indicator);
     }
     const uk = interfaceLanguage === "uk", {completed, total, failed} = state.block;
+    // Hide completed areas without stopping observation or losing unfinished work.
+    // Ховаємо завершені області, не зупиняючи спостереження й не втрачаючи незавершений текст.
+    const settled = state.active && !dirty && !state.scanning && ["done", "empty"].includes(state.phase) && !failed && completed >= total;
+    const display = indicatorDismissed || settled ? "none" : "block";
+    if (indicator.style.getPropertyValue("display") !== display) indicator.style.setProperty("display", display, "important");
+    const retryHidden = ["running", "waiting"].includes(state.phase) || !(state.phase === "error" || failed > 0);
+    if (indicatorRetry.hidden !== retryHidden) indicatorRetry.hidden = retryHidden;
+    const retryLabel = uk ? "Повторити" : "Retry", closeLabel = uk ? "Приховати плашку перекладу" : "Hide translation progress";
+    if (indicatorRetry.textContent !== retryLabel) indicatorRetry.textContent = retryLabel;
+    if (indicatorClose.getAttribute("aria-label") !== closeLabel) {
+      indicatorClose.setAttribute("aria-label", closeLabel); indicatorClose.title = closeLabel;
+    }
     let text;
     if (state.phase === "waiting") {
       const seconds = Math.max(0, Math.ceil((state.retryAt - Date.now()) / 1000));
@@ -54,9 +82,9 @@
       const errors = uk
         ? {rateLimited: "Досягнуто ліміту сервісу. Зачекайте й запустіть переклад знову.", setup: "Перевірте налаштування сервісу в DeepL-oFM.", connection: "Немає з’єднання із сервісом перекладу."}
         : {rateLimited: "Provider limit reached. Wait and start again.", setup: "Check provider settings in DeepL-oFM.", connection: "Cannot connect to the translation provider."};
-      text = errors[state.error] || (uk ? "Переклад зупинено через помилку. Відкрийте розширення." : "Translation stopped after an error. Open the extension.");
+      text = errors[state.error] || (uk ? "Переклад зупинено через помилку. Натисніть «Повторити»." : "Translation stopped after an error. Press Retry.");
     } else if (!state.active) text = uk ? "Переклад зупинено" : "Translation stopped";
-    else if (dirty) text = uk ? "Перевіряю текст у цій області…" : "Checking text in this area…";
+    else if (dirty || state.scanning) text = uk ? "Перевіряю текст у цій області…" : "Checking text in this area…";
     else if (!total) text = uk ? "Тут немає тексту для перекладу" : "No text to translate in this area";
     else text = (state.phase === "running" ? (uk ? "Перекладаю цю область: " : "Translating this area: ") : (uk ? "Ця область: " : "This area: "))
       + completed + (uk ? " із " : " of ") + total
@@ -149,7 +177,7 @@
   function stop(phase = "stopped", error = null) {
     generation += 1;
     disconnect();
-    state.active = false; state.phase = phase; state.error = error; state.retryAt = 0; dirty = false; paint();
+    state.active = false; state.scanning = false; state.phase = phase; state.error = error; state.retryAt = 0; dirty = false; paint();
   }
   function navigationChanged() { if (state.active) stop(); }
   addEventListener("popstate", navigationChanged);
@@ -191,6 +219,9 @@
   }
   function* textNodes(root) {
     for (const node of root.childNodes) {
+      // Include empty/element-only trees in the scan's responsiveness budget.
+      // Порожні дерева й самі елементи теж враховуємо в бюджеті чутливості.
+      yield scanCheckpoint;
       if (node.nodeType === Node.TEXT_NODE) yield node;
       else if (node.nodeType === Node.ELEMENT_NODE) {
         if (node.matches("input[type=button],input[type=submit],input[type=reset]")) { yield null; yield node; yield null; continue; }
@@ -216,10 +247,17 @@
     if (visible) { box.top = box.visibleTop; box.bottom = box.visibleBottom; }
     return readable(item.record.node, box) && boundsFor(item).some(rect => intersects(rect, box));
   }
-  function candidates() {
+  async function candidates(run) {
     const found = []; let group = null;
+    let sliceStarted = performance.now();
+    const yieldControl = async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      sliceStarted = performance.now();
+      return run === generation && state.active;
+    };
     state.block = {completed: 0, total: 0, failed: 0};
     for (const [node, record] of records) {
+      if (performance.now() - sliceStarted >= 8 && !await yieldControl()) return null;
       if (!unchanged(record)) { records.delete(node); state.skipped += 1; }
     }
     function flush() {
@@ -237,9 +275,20 @@
     }
     if (!document.body) return found;
     for (const node of textNodes(document.body)) {
+      if (node === scanCheckpoint) {
+        if (performance.now() - sliceStarted >= 8 && !await yieldControl()) return null;
+        continue;
+      }
       if (!node) { flush(); continue; }
       const original = readValue(node);
       if (!original) continue;
+      let record = records.get(node);
+      if (!record) {
+        // Reject offscreen geometry before walking styles up every ancestor.
+        // Відсіюємо позаекранний текст до перевірки стилів усіх його предків.
+        const bounds = node.nodeType === Node.ELEMENT_NODE ? [...node.getClientRects()] : rects(node);
+        if (!bounds.some(rect => intersects(rect, viewport()))) { flush(); continue; }
+      }
       // Excluded/hidden content breaks context; it is never sent as extra context.
       // Вилучений або прихований текст розриває контекст і не надсилається.
       if (!readable(node, viewport())) { flush(); continue; }
@@ -247,12 +296,9 @@
       if (node.parentElement?.closest("a") && /^[A-Za-z_$][\w$]*(?:\([^)]*\))?$/.test(label) && /_|[a-z][A-Z]/.test(label)) { flush(); continue; }
       const block = blockOf(node);
       if (group && group.block !== block) flush();
-      let record = records.get(node);
       if (!record) {
         // Do not retain the entire offscreen page in the restoration map.
         // Не зберігаємо всю позаекранну сторінку в карті відновлення.
-        const bounds = node.nodeType === Node.ELEMENT_NODE ? [...node.getClientRects()] : rects(node);
-        if (!bounds.some(rect => intersects(rect, viewport()))) { flush(); continue; }
         record = {node, parent: node.parentNode, original, current: original, parts: splitText(original).map(part)};
         records.set(node, record);
       }
@@ -278,8 +324,9 @@
     }
     records = new Map(); state = initialState(); paint();
   }
-  function schedule() {
+  function schedule(event) {
     if (!state.active) return;
+    if (["scroll", "resize"].includes(event?.type)) indicatorDismissed = false;
     dirty = true; paint();
     if (state.phase === "waiting") return;
     if (timer !== null) return;
@@ -307,10 +354,20 @@
     if (!state.active || ["running", "waiting"].includes(state.phase)) return;
     if (location.href !== pageURL) { stop(); return; }
     const run = generation;
-    state.phase = "running"; dirty = false;
+    state.phase = "running"; state.scanning = true; dirty = false; paint();
     try {
-      const queue = candidates(); paint();
+      const queue = await candidates(run);
+      if (!queue || run !== generation || !state.active) return;
+      state.scanning = false;
+      paint();
+      let workStarted = performance.now();
       for (const group of queue) {
+        // Cached/local responses can resolve in one microtask chain; yield before more layout work.
+        // Кешовані й локальні відповіді можуть надійти без паузи; повертаємо керування перед наступною роботою.
+        if (performance.now() - workStarted >= 8) {
+          await new Promise(resolve => setTimeout(resolve, 0));
+          workStarted = performance.now();
+        }
         if (dirty) break;
         if (run !== generation) return;
         if (location.href !== pageURL) { stop(); return; }
@@ -373,7 +430,7 @@
     } catch { if (run === generation) stop("error", "native"); }
   }
   function start(language, uiLanguage) {
-    const resume = state.phase === "error" && target === language && pageURL === location.href;
+    const resume = (state.phase === "error" || (state.failed > 0 && ["done", "stopped"].includes(state.phase))) && target === language && pageURL === location.href;
     if (resume) {
       disconnect(); state.total = Math.max(state.completed, state.total - state.failed);
       state.failed = 0; state.error = null; state.providerErrors = []; state.retryAttempt = 0; state.phase = "done";
@@ -381,7 +438,7 @@
         if (piece.failed) { piece.failed = false; piece.attempted = false; }
       }
     } else restore();
-    target = language; pageURL = location.href; state.active = true;
+    target = language; pageURL = location.href; state.active = true; indicatorDismissed = false;
     if (["uk", "en"].includes(uiLanguage)) interfaceLanguage = uiLanguage;
     observer = new MutationObserver(changes => {
       if (changes.some(change => !indicator?.contains(change.target) &&
@@ -402,7 +459,7 @@
     positionTimer = setInterval(() => {
       if (document.hidden) return;
       const next = positions();
-      if (next !== positionKey) { positionKey = next; schedule(); }
+      if (next !== positionKey) { positionKey = next; schedule({type: "scroll"}); }
     }, 300);
     void pump();
   }

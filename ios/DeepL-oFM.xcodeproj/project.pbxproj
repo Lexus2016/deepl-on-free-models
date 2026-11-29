@@ -34,6 +34,7 @@
 		2BA66DEBC6BE61D57FD162CD /* TokenRestorer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 248AAACCEC59C642AC115E11 /* TokenRestorer.swift */; };
 		2C030DC93D53BF050E88020E /* TranslationModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37A9542E4703AEE9BF017B98 /* TranslationModel.swift */; };
 		30AEBED94273BCE0EB55B2BA /* IOSMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE750E49B83C637528711F92 /* IOSMarkdown.swift */; };
+		30C2A053B6CB221562D92735 /* SafariExtensionSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF28B6468467F55A4601E675 /* SafariExtensionSetupView.swift */; };
 		310689E89395D4A09B10006A /* TranslationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10E9CB463760AC7E18D5F031 /* TranslationUITests.swift */; };
 		3145B51336C3DE30FF7B00D0 /* IOSSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B300ABEDE240C2271C2159 /* IOSSettings.swift */; };
 		3219778FE47549BDF1E3D653 /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = FECA3F2F24FBB415F9631683 /* Localization.swift */; };
@@ -207,6 +208,7 @@
 		E4AAD4BED7D8636F4EA3E8CC /* Language.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Language.swift; sourceTree = "<group>"; };
 		E6B300ABEDE240C2271C2159 /* IOSSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSSettings.swift; sourceTree = "<group>"; };
 		EACB500084A97299D7E21422 /* MarkdownDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownDetector.swift; sourceTree = "<group>"; };
+		EF28B6468467F55A4601E675 /* SafariExtensionSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariExtensionSetupView.swift; sourceTree = "<group>"; };
 		F05E61A62FC7326D257BF2CE /* InlineTranslationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineTranslationView.swift; sourceTree = "<group>"; };
 		F6ADBD0D28B902EA96E9A845 /* DeepL-oFM.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "DeepL-oFM.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		FC3086D4FD6AA5A8140085BD /* Prompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Prompt.swift; sourceTree = "<group>"; };
@@ -214,6 +216,14 @@
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
+		0180D43D04664A034D5CFFED /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				EF28B6468467F55A4601E675 /* SafariExtensionSetupView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
 		082912B883D0EEDA6AD667D0 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
@@ -263,6 +273,7 @@
 				A01A4D1EC4099389BF78377B /* Models */,
 				D05C07C99EF0859BF7B5A49D /* Services */,
 				8C41DE42EFC564621745D69F /* Support */,
+				0180D43D04664A034D5CFFED /* Views */,
 			);
 			path = HyMT;
 			sourceTree = "<group>";
@@ -710,6 +721,7 @@
 				0A172B8944093F132284C46E /* Prompt.swift in Sources */,
 				2B6739617C792106B957F7D0 /* Provider.swift in Sources */,
 				650C8ECAAB100E861364B35F /* ResultViewMode.swift in Sources */,
+				30C2A053B6CB221562D92735 /* SafariExtensionSetupView.swift in Sources */,
 				B96F994BD18F80DD09D43965 /* SafariTranslationBridge.swift in Sources */,
 				08317C75CA1E04D303382829 /* SystemTranslationSettings.swift in Sources */,
 				165ED294554050E8D8C4CB8A /* SystemTranslationView.swift in Sources */,
@@ -823,7 +835,7 @@
 				CODE_SIGN_ENTITLEMENTS = "DeepL-oFM/DeepL-oFM.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "DeepL-oFM/Info.plist";
@@ -831,7 +843,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.0.4;
+				MARKETING_VERSION = 2.0.5;
 				PRODUCT_BUNDLE_IDENTIFIER = ua.admin.hymt.ios;
 				PRODUCT_NAME = "DeepL-oFM";
 				SDKROOT = iphoneos;
@@ -904,7 +916,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = TranslationProvider/TranslationProvider.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = TranslationProvider/Info.plist;
@@ -913,7 +925,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.0.4;
+				MARKETING_VERSION = 2.0.5;
 				PRODUCT_BUNDLE_IDENTIFIER = "ua.admin.hymt.ios.translation-provider";
 				PRODUCT_NAME = TranslationProvider;
 				SDKROOT = iphoneos;
@@ -947,7 +959,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = TranslationProvider/TranslationProvider.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../safari/Native/Info.plist;
@@ -956,7 +968,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.0.4;
+				MARKETING_VERSION = 2.0.5;
 				PRODUCT_BUNDLE_IDENTIFIER = ua.admin.hymt.ios.safari;
 				PRODUCT_NAME = SafariExtension;
 				SDKROOT = iphoneos;
@@ -989,7 +1001,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = TranslationProvider/TranslationProvider.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ShareTranslation/Info.plist;
@@ -998,7 +1010,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.0.4;
+				MARKETING_VERSION = 2.0.5;
 				PRODUCT_BUNDLE_IDENTIFIER = "ua.admin.hymt.ios.share-translation";
 				PRODUCT_NAME = ShareTranslation;
 				SDKROOT = iphoneos;
@@ -1032,7 +1044,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = TranslationProvider/TranslationProvider.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = TranslationProvider/Info.plist;
@@ -1041,7 +1053,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.0.4;
+				MARKETING_VERSION = 2.0.5;
 				PRODUCT_BUNDLE_IDENTIFIER = "ua.admin.hymt.ios.translation-provider";
 				PRODUCT_NAME = TranslationProvider;
 				SDKROOT = iphoneos;
@@ -1057,7 +1069,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = TranslationProvider/TranslationProvider.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ShareTranslation/Info.plist;
@@ -1066,7 +1078,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.0.4;
+				MARKETING_VERSION = 2.0.5;
 				PRODUCT_BUNDLE_IDENTIFIER = "ua.admin.hymt.ios.share-translation";
 				PRODUCT_NAME = ShareTranslation;
 				SDKROOT = iphoneos;
@@ -1083,7 +1095,7 @@
 				CODE_SIGN_ENTITLEMENTS = "DeepL-oFM/DeepL-oFM.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "DeepL-oFM/Info.plist";
@@ -1091,7 +1103,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.0.4;
+				MARKETING_VERSION = 2.0.5;
 				PRODUCT_BUNDLE_IDENTIFIER = ua.admin.hymt.ios;
 				PRODUCT_NAME = "DeepL-oFM";
 				SDKROOT = iphoneos;
@@ -1123,7 +1135,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = TranslationProvider/TranslationProvider.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../safari/Native/Info.plist;
@@ -1132,7 +1144,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.0.4;
+				MARKETING_VERSION = 2.0.5;
 				PRODUCT_BUNDLE_IDENTIFIER = ua.admin.hymt.ios.safari;
 				PRODUCT_NAME = SafariExtension;
 				SDKROOT = iphoneos;

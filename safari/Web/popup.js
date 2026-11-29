@@ -1,6 +1,6 @@
 const strings = {
   en: {
-    intro: "Translate this page in place.", target: "Translate into", translate: "Translate page", restore: "Show original", stop: "Stop",
+    intro: "Translate this page in place.", target: "Translate into", translate: "Translate page", resume: "Continue translation", restore: "Show original", stop: "Stop", scanning: "Checking text in this area…",
     notice: "After you tap Translate page, text on screen plus a 20% margin above and below is sent to this provider. New text is translated as you scroll. Input fields and passwords are skipped.",
     setup: "Open DeepL-oFM and configure your provider first.", native: "Open DeepL-oFM once, then reopen this extension.",
     page: "Open a regular website in Safari to translate it.", idle: "Ready when you are.", running: "Translating: {n} of {total}",
@@ -13,7 +13,7 @@ const strings = {
     translation: "Translation stopped. Check your provider settings and try again.", large: "This page is too large. Try a shorter article or reader view.", request: "Could not translate this text.", skipped: " Changed page fragments were left as they are."
   },
   uk: {
-    intro: "Перекладайте прямо на сторінці.", target: "Мова перекладу", translate: "Перекласти сторінку", restore: "Показати оригінал", stop: "Зупинити",
+    intro: "Перекладайте прямо на сторінці.", target: "Мова перекладу", translate: "Перекласти сторінку", resume: "Продовжити переклад", restore: "Показати оригінал", stop: "Зупинити", scanning: "Перевіряю текст у цій області…",
     notice: "Після натискання «Перекласти сторінку» текст на екрані із запасом 20% зверху й знизу буде надіслано цьому сервісу. Під час прокручування перекладатиметься новий текст. Поля введення та паролі пропускаються.",
     setup: "Спочатку відкрийте DeepL-oFM і налаштуйте сервіс перекладу.", native: "Відкрийте DeepL-oFM один раз, потім знову відкрийте розширення.",
     page: "Для перекладу відкрийте звичайну вебсторінку в Safari.", idle: "Можна починати.", running: "Перекладаю: {n} із {total}",
@@ -40,10 +40,11 @@ function render(state) {
   elements.provider.textContent = state.local ? t("local") : state.usingFallback ? t("fallback") + ": " + (state.fallbackProvider || providerLabel) : providerLabel;
   const running = state.active ?? state.phase === "running";
   elements.translate.disabled = running;
+  elements.translate.textContent = t(state.phase === "error" && state.hasTranslation ? "resume" : "translate");
   elements.target.disabled = running;
   elements.stop.hidden = !running;
   elements.restore.hidden = !state.hasTranslation;
-  let text = t(state.phase === "error" ? state.error : state.phase);
+  let text = t(state.scanning ? "scanning" : state.phase === "error" ? state.error : state.phase);
   text = text.replace("{n}", state.completed).replace("{total}", state.total)
     .replace("{seconds}", Math.max(0, Math.ceil((state.retryAt - Date.now()) / 1000))).replace("{attempt}", state.retryAttempt);
   const reasons = ["error", "waiting"].includes(state.phase) && Array.isArray(state.providerErrors)

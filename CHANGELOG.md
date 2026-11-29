@@ -4,6 +4,23 @@ All notable changes to DeepL-oFM. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.9] (2026-11-29)
+
+Safari progress now has Retry after an error and a close button. Retry preserves completed text. Closing hides only the progress card; scrolling can still translate new text. The card automatically hides when the current area is complete.
+
+The app includes an “Install extension in Safari” entry with localized setup steps on Mac and iPhone. On Mac, its button opens Safari's extension settings. The extension is bundled with the app and updates with it; enabling it and website access remain the user's choice.
+
+Large-page scanning and insertion run in bounded work slices. Protected model names retain exact spelling, including when providers copy JSON slash escapes. Existing provider settings are preserved.
+
+Плашка Safari має кнопку «Повторити» після помилки та хрестик для закриття. Повтор зберігає готовий переклад. Закриття прибирає лише плашку; новий текст під час прокручування перекладається далі. Після завершення поточної області плашка ховається автоматично.
+
+До програми Mac та iPhone додано пункт «Встановити розширення в Safari» з перекладеними кроками налаштування. На Mac є кнопка відкриття параметрів розширення Safari. Розширення входить у програму й оновлюється разом із нею; вмикання та доступ до сайтів підтверджує користувач.
+
+Обхід і переклад великих сторінок виконуються порціями. Технічні назви моделей зберігаються точно, навіть коли сервіс копіює екранування JSON. Наявні налаштування сервісів збережені.
+
+Mac 2.0.9 (23), Safari 1.0.10, macOS 14+ on Apple silicon. iPhone direct build 2.0.5 (20). Windows stable remains 2.0.6.
+Mac 2.0.9 (23), Safari 1.0.10, macOS 14+ на Apple silicon. Пряма збірка iPhone 2.0.5 (20). Чинний випуск Windows залишається 2.0.6.
+
 ## [2.0.8] (2026-11-29)
 
 - Preserve protected model IDs, URLs, email addresses and numeric cells without provider requests.

@@ -31,6 +31,9 @@ struct RootView: View {
         .frame(minWidth: 880, minHeight: 580)
         .background(Theme.window.ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $app.showSafariExtensionSetup) {
+            SafariExtensionSetupView(language: language)
+        }
         .background(
             WindowAccessor { window in
                 app.attach(window: window)
@@ -147,6 +150,7 @@ struct TopBar: View {
                 Button(L10n.t("Check for Updates…", language)) {
                     app.checkForUpdates()
                 }
+                SafariExtensionSetupButton(language: language)
                 if app.settings.keepHistory {
                     Button(L10n.t("History", language)) { app.tab = .history }
                 }

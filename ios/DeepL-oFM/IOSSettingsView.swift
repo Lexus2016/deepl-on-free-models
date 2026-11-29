@@ -38,6 +38,12 @@ struct IOSSettingsView: View {
                     ))
                 }
 
+                Section {
+                    SafariExtensionSetupButton(language: language)
+                } header: {
+                    Text(L10n.t("Safari extension", language))
+                }
+
                 if #available(iOS 18.4, *) {
                     Section {
                         Button(L10n.t("Open Default Apps", language)) {

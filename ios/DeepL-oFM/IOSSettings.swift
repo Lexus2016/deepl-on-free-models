@@ -70,7 +70,8 @@ final class IOSSettings: ObservableObject {
     }
 
     init() {
-        self.preferLocalTranslation = defaults.object(forKey: "ios.preferLocalTranslation") as? Bool ?? true
+        self.preferLocalTranslation = defaults.object(forKey: "ios.preferLocalTranslation") == nil
+            ? true : defaults.bool(forKey: "ios.preferLocalTranslation")
         let stored = defaults.string(forKey: Keys.provider)
             .flatMap(Provider.init(rawValue:)) ?? .groq
         let provider = Provider.iosProviders.contains(stored) ? stored : .groq

@@ -27,8 +27,9 @@ jobs:
         run: |
           npm ci --prefix safari
           cd safari
-          npx playwright install chromium
+          npx playwright install chromium webkit
           npm test
+          PLAYWRIGHT_BROWSER=webkit npm test
       - name: Build app
         run: ./build.sh
       - name: Build for iOS Simulator

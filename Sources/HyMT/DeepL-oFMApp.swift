@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import Dispatch
 import SwiftUI
 
 @main
@@ -17,6 +18,25 @@ struct DeepLoFMApp: App {
             exit(SystemTranslationSettings.save(fixture) ? EXIT_SUCCESS : EXIT_FAILURE)
         }
         #endif
+        if CommandLine.arguments.contains("--verify-translation-providers") {
+            // This explicit operator command uses only fixed public fixture text.
+            // Явна команда перевірки використовує лише фіксований штучний текст.
+            guard let configuration = SystemTranslationSettings.load() else {
+                print("{\"passed\":false,\"error\":\"setup\"}")
+                exit(EXIT_FAILURE)
+            }
+            Task.detached {
+                let report = await TranslationAcceptanceProbe.run(configuration: configuration)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                if let data = try? encoder.encode(report) {
+                    FileHandle.standardOutput.write(data)
+                    FileHandle.standardOutput.write(Data("\n".utf8))
+                }
+                exit(report.passed ? EXIT_SUCCESS : EXIT_FAILURE)
+            }
+            dispatchMain()
+        }
         if CommandLine.arguments.contains("--sync-safari-settings") {
             // Refresh shared settings without interrupting an already running app.
             // Оновлюємо спільні налаштування, не перериваючи відкритий застосунок.
@@ -131,6 +151,11 @@ struct DeepLoFMApp: App {
                 }
                 .keyboardShortcut(.cancelAction)
                 .disabled(app.tab != .settings)
+
+                Button(L10n.t("Install extension in Safari", app.settings.interfaceLanguage)) {
+                    app.showWindow()
+                    app.showSafariExtensionSetup = true
+                }
             }
         }
     }

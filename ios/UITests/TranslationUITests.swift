@@ -2,6 +2,45 @@ import XCTest
 
 final class TranslationUITests: XCTestCase {
     @MainActor
+    func testSafariSetupInstructionsInEnglishAndUkrainian() {
+        for code in ["en", "uk"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-ios.interface", code]
+            if code == "uk" {
+                // Verify that long, accessible text can be scrolled without hiding the Done action.
+                // Перевіряємо прокручування великого тексту без втрати доступу до кнопки Готово.
+                app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+            }
+            app.launch()
+            let settings = app.buttons["translation-settings"]
+            XCTAssertTrue(settings.waitForExistence(timeout: 5))
+            settings.tap()
+            let setup = app.buttons["safari-extension-setup"]
+            if !setup.isHittable { app.swipeUp() }
+            XCTAssertTrue(setup.waitForExistence(timeout: 5))
+            setup.tap()
+            let step = app.descendants(matching: .any)["safari-setup-step-1"].firstMatch
+            XCTAssertTrue(step.waitForExistence(timeout: 5))
+            XCTAssertTrue(step.label.contains(code == "uk"
+                ? "Відкрийте Параметри → Програми → Safari → Розширення."
+                : "Open Settings → Apps → Safari → Extensions."))
+            XCTAssertFalse(app.buttons["open-safari-settings"].exists)
+            let lastStep = app.descendants(matching: .any)["safari-setup-step-3"].firstMatch
+            for _ in 0..<12 where !lastStep.isHittable { app.swipeUp() }
+            XCTAssertTrue(lastStep.isHittable)
+            let done = app.buttons["safari-setup-done"]
+            XCTAssertTrue(done.isHittable)
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = "Safari-setup-\(code)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            done.tap()
+            XCTAssertTrue(setup.waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
+    @MainActor
     func testLanguagePickerFiltersAndAppliesSelection() {
         let app = XCUIApplication()
         app.launchArguments = ["-ios.interface", "en", "-ios.source", "auto", "-ios.target", "en"]
@@ -30,7 +69,9 @@ final class TranslationUITests: XCTestCase {
     @MainActor
     func testProviderSetupAndPrivacyLink() {
         let app = XCUIApplication()
-        app.launchArguments = ["-ios.interface", "en", "-ios.provider", "groq"]
+        // A remote-only setup needs a key even when Apple translation is available.
+        // Для налаштування лише віддаленого перекладу потрібен ключ, навіть за доступності Apple.
+        app.launchArguments = ["-ios.interface", "en", "-ios.provider", "groq", "-ios.preferLocalTranslation", "NO"]
         app.launch()
 
         XCTAssertTrue(app.buttons["translation-settings"].waitForExistence(timeout: 5))

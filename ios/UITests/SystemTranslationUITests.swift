@@ -21,7 +21,11 @@ final class SystemTranslationUITests: XCTestCase {
         let field = safari.webViews.textViews.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10), safari.debugDescription)
         field.tap()
-        field.press(forDuration: 1.2)
+        // A long press in an editable field moves the caret; double-tap selects the word.
+        // Довге натискання в полі пересуває курсор; подвійне натискання виділяє слово.
+        let selectedText = field.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Bonjour")).firstMatch
+        XCTAssertTrue(selectedText.waitForExistence(timeout: 5))
+        selectedText.doubleTap()
         let selectAll = safari.descendants(matching: .any).matching(NSPredicate(
             format: "label IN %@", ["Select All", "Вибрати все", "Вибрати всі", "Вибрати весь текст"]
         )).firstMatch
@@ -36,12 +40,12 @@ final class SystemTranslationUITests: XCTestCase {
             if consent.exists { consent.tap() }
         }
         XCTAssertTrue(source.waitForExistence(timeout: 8), safari.debugDescription)
-        XCTAssertTrue(source.label.contains("Bonjour"))
+        XCTAssertTrue(["Bonjour", "Bonjour."].contains(source.label))
         let action = safari.buttons["shared-translate"]
         XCTAssertTrue(action.isEnabled)
         let result = safari.staticTexts["shared-translation-result"]
         XCTAssertTrue(result.waitForExistence(timeout: 12), safari.debugDescription)
-        XCTAssertEqual(result.label, "Good morning.")
+        XCTAssertEqual(result.label, source.label.replacingOccurrences(of: "Bonjour", with: "Good morning"))
         let attachment = XCTAttachment(screenshot: safari.screenshot())
         attachment.lifetime = .keepAlways
         add(attachment)

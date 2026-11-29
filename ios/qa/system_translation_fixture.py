@@ -4,6 +4,7 @@
 
 import argparse
 import json
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -49,22 +50,37 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            if (self.path != "/v1/chat/completions" or request["model"] != "test"
-                    or "Bonjour" not in request["messages"][-1]["content"]):
+            if self.path != "/v1/chat/completions" or request["model"] != "test":
                 raise ValueError("Unexpected fixture request / Неочікуваний тестовий запит")
         except (KeyError, IndexError, TypeError, ValueError):
             self.send_error(400)
             return
         source = request["messages"][-1]["content"].rsplit("\n\n", 1)[-1]
         self.requests.append(source)
-        translated = source.replace("Bonjour", "Good morning")
+        if "Good mornng" in source:
+            translated = "Good morning."
+        elif "Attendez" in source:
+            # Leave time to exercise cancellation without contacting a provider.
+            # Даємо час перевірити скасування без звернення до сервісу.
+            time.sleep(3)
+            translated = "Please wait."
+        elif "Bonjour" in source:
+            translated = source.replace("Bonjour", "Good morning")
+        else:
+            self.send_error(400)
+            return
         event = json.dumps({"choices": [{"delta": {"content": translated}}]})
         body = f"data: {event}\n\ndata: [DONE]\n\n".encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            # Cancellation is expected in the dedicated UI scenario.
+            # У відповідному сценарії скасування є очікуваним.
+            pass
 
 
 if __name__ == "__main__":

@@ -50,6 +50,9 @@ struct SettingsView: View {
                         providerModelsCard
                     }
                     generationCard
+                    SettingsCard(title: L10n.t("Safari extension", language), subtitle: nil) {
+                        SafariExtensionSetupButton(language: language)
+                    }
                     behaviourCard
                     hotKeyCard.id("hotkey")
                     promptCard

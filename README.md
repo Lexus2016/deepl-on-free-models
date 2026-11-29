@@ -124,6 +124,11 @@ need. The document text never appears in the translation panes.
 
 ## Safari and installed Apple languages
 
+Choose **More → Install extension in Safari** (Mac) or the same item in app Settings
+(Mac/iPhone) for setup instructions. On Mac, **Open Safari settings** opens the extension pane.
+The on-page progress card offers **Retry** after an error and **×** to hide it without
+stopping translation. It hides automatically when the current area is complete.
+
 The Mac installer includes the Safari extension. Enable it in Safari Settings → Extensions;
 on iPhone/iPad use Settings → Apps → Safari → Extensions. It translates the visible area
 with a20% margin, continues while scrolling and remembers the selected language.

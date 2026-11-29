@@ -31,6 +31,14 @@ final class TokenRestorerTests: XCTestCase {
         XCTAssertNil(TokenRestorer.restore(source: source, translated: translated))
     }
 
+    func testEscapedModelSlashIsRestoredAsOneWholeIdentifier() {
+        // A copied JSON escape must not cause a second provider prefix to be inserted.
+        // Скопійоване екранування JSON не має спричиняти повторне додавання префікса сервісу.
+        for value in [#"Модель: openai\/gpt-4o."#, #"Модель: openai\\/gpt-4o."#] {
+            XCTAssertEqual(TokenRestorer.restore(source: "Model: openai/gpt-4o.", translated: value), "Модель: openai/gpt-4o.")
+        }
+    }
+
     func testPunctuationIsKept() {
         let source = "Cloud providers:"
         let translated = "Cloud providers"

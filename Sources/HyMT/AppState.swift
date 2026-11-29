@@ -112,6 +112,7 @@ final class AppState: NSObject, ObservableObject {
     @Published var modelsLoading: Bool = false
     @Published var modelsError: String?
     @Published var showCatalog: Bool = false
+    @Published var showSafariExtensionSetup = false
     @Published var updateStatus: String?
     @Published var fallbackModels: [String] = []
     @Published var fallbackModelsLoading: Bool = false

@@ -22,6 +22,7 @@
 		23011284CFF9F8A398C600A6 /* popup.js in Resources */ = {isa = PBXBuildFile; fileRef = 7816A5274BC9FAD191723CD6 /* popup.js */; };
 		23CE719F6537E8AE89B7562E /* RichTextPasteboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D23D429F0C8247CFF20D2A9A /* RichTextPasteboard.swift */; };
 		247EC766596E80ACB472436B /* ClipboardWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D36D4B481664DBE86E4A1585 /* ClipboardWriter.swift */; };
+		275DD8D54C8AB9822D7D7393 /* SafariExtensionSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BA392D46342ADA90A0079E9 /* SafariExtensionSetupView.swift */; };
 		336D8C52039DB0D07BC8BDD7 /* KeyCombo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87586D19BCCD3B07A8EDDE18 /* KeyCombo.swift */; };
 		369454212C2D22C4A12D789F /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10D3A07F3605A58FFEA75248 /* RootView.swift */; };
 		36BEB4B3A014C575701D9AA7 /* HistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7146EE1F0713A257439A5BCE /* HistoryStore.swift */; };
@@ -58,6 +59,7 @@
 		94CA6C5794D2D15CA23F16CC /* Probe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0FEC39DE70113458B55C053 /* Probe.swift */; };
 		A372B3AAC4DE2039940F2668 /* Language.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF36D4DF74A9B343D104C38D /* Language.swift */; };
 		A8003C596772677C32F0A450 /* BackendConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64DE38A6CDBD15EF34553AA9 /* BackendConfig.swift */; };
+		AFD9C59E6075F73BA59627A0 /* TranslationAcceptanceProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E8808CCFEAB90C7DF1484F9 /* TranslationAcceptanceProbe.swift */; };
 		BFB75C13661B7EF1288B04E5 /* TranslateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B87C96594A8CA4D4C0045FE2 /* TranslateView.swift */; };
 		C8D3284C18F4D5009FDD5FDF /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = F070FB338384CFE62CEA6930 /* Localization.swift */; };
 		CB3997147A364FCD45D63F40 /* MarkdownDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = F708DEF208FE29BAAB754AF6 /* MarkdownDetector.swift */; };
@@ -109,6 +111,7 @@
 		236BF6B6CED5A9883020EA9D /* ModelCatalogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelCatalogView.swift; sourceTree = "<group>"; };
 		250760D2AF056E6CF436E14F /* DeepL-oFM.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "DeepL-oFM.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		2DC72914A486BBB148AE92C1 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		4BA392D46342ADA90A0079E9 /* SafariExtensionSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariExtensionSetupView.swift; sourceTree = "<group>"; };
 		4E5DA408E4CB417AA94F1544 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
 		513ED8FD12ECB04B322AD5AD /* TokenRestorer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenRestorer.swift; sourceTree = "<group>"; };
 		51DBC74C9DFF57C3ED87DE9A /* OutputSanitizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutputSanitizer.swift; sourceTree = "<group>"; };
@@ -116,6 +119,7 @@
 		56FBE2A1F23163D43C0AA7BC /* background.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = background.js; sourceTree = "<group>"; };
 		578E1F8FD3D6C82795C980C2 /* SafariTranslationBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariTranslationBridge.swift; sourceTree = "<group>"; };
 		5C6EC9BFDA5104E60D89FF6E /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
+		5E8808CCFEAB90C7DF1484F9 /* TranslationAcceptanceProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationAcceptanceProbe.swift; sourceTree = "<group>"; };
 		64DE38A6CDBD15EF34553AA9 /* BackendConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackendConfig.swift; sourceTree = "<group>"; };
 		6ACE3254C516CDE9BFE0A21A /* SystemTranslationSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemTranslationSettings.swift; sourceTree = "<group>"; };
 		6E5FAE1EF482327D58E0ACC6 /* FilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesView.swift; sourceTree = "<group>"; };
@@ -195,6 +199,7 @@
 				6ACE3254C516CDE9BFE0A21A /* SystemTranslationSettings.swift */,
 				2DC72914A486BBB148AE92C1 /* Theme.swift */,
 				513ED8FD12ECB04B322AD5AD /* TokenRestorer.swift */,
+				5E8808CCFEAB90C7DF1484F9 /* TranslationAcceptanceProbe.swift */,
 			);
 			path = Support;
 			sourceTree = "<group>";
@@ -231,6 +236,7 @@
 				F0B61C02219B1D30F984A21D /* MarkdownPreview.swift */,
 				236BF6B6CED5A9883020EA9D /* ModelCatalogView.swift */,
 				10D3A07F3605A58FFEA75248 /* RootView.swift */,
+				4BA392D46342ADA90A0079E9 /* SafariExtensionSetupView.swift */,
 				5520B1CD44E945D2BE7FCE31 /* SettingsView.swift */,
 				D683760EC80329D34C383360 /* SourceTextEditor.swift */,
 				B87C96594A8CA4D4C0045FE2 /* TranslateView.swift */,
@@ -435,6 +441,7 @@
 				4E1A73A718CC09907509FC1D /* ResultViewMode.swift in Sources */,
 				23CE719F6537E8AE89B7562E /* RichTextPasteboard.swift in Sources */,
 				369454212C2D22C4A12D789F /* RootView.swift in Sources */,
+				275DD8D54C8AB9822D7D7393 /* SafariExtensionSetupView.swift in Sources */,
 				60EEB7BD9ABE3DDE15E5370A /* SafariTranslationBridge.swift in Sources */,
 				450C2DA1C1682608790B8FA1 /* SelectionTranslationService.swift in Sources */,
 				1C11B1D7BC4797961E804602 /* SettingsView.swift in Sources */,
@@ -444,6 +451,7 @@
 				157BA302C99C3B4C2D91E7CF /* Theme.swift in Sources */,
 				FD19353CAD2DAE9CC1E25F26 /* TokenRestorer.swift in Sources */,
 				BFB75C13661B7EF1288B04E5 /* TranslateView.swift in Sources */,
+				AFD9C59E6075F73BA59627A0 /* TranslationAcceptanceProbe.swift in Sources */,
 				70D0D4A4C1E257B281F25878 /* TranslationService.swift in Sources */,
 				566597EC5A3851CC0E30B22B /* WriteStore.swift in Sources */,
 				4998A95D4424D267EAA08A8F /* WriteView.swift in Sources */,
@@ -516,7 +524,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 23;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -531,7 +539,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.8;
+				MARKETING_VERSION = 2.0.9;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -616,7 +624,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 23;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -637,7 +645,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.8;
+				MARKETING_VERSION = 2.0.9;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
