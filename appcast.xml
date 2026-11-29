@@ -4,6 +4,28 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>DeepL-oFM</title>
         <item>
+            <title>2.0.8</title>
+            <pubDate>Sun, 29 Nov 2026 12:15:31 +0100</pubDate>
+            <link>https://github.com/Lexus2016/deepl-on-free-models</link>
+            <sparkle:version>21</sparkle:version>
+            <sparkle:shortVersionString>2.0.8</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[Safari no longer spends provider requests translating protected model IDs, URLs, email addresses or numeric cells. These keep their exact text and layout.
+
+Short request limits show a countdown and retry up to three times, retaining completed text. Long quota waits stop without repeated requests. Errors show separate safe reasons for primary and backup providers. Starting again with the same language continues unfinished fragments.
+
+Safari більше не витрачає запити на захищені назви моделей, адреси, електронну пошту та числа. Вони зберігають точний текст і оформлення.
+
+Після короткого ліміту показується відлік і виконується до трьох повторів зі збереженням готового тексту. За довгого обмеження зайві повтори не виконуються. Для основного й резервного сервісів показуються окремі безпечні причини відмови. Повторний запуск із тією самою мовою продовжує незавершені фрагменти.
+
+Verified locally: 137 Swift tests including installed Apple translation, 45 browser tests, zero failures. Tests used local fixtures; no live provider translation calls. / Локально перевірено: 137 тестів Swift із встановленим перекладом Apple, 45 перевірок браузера, без помилок. Живих запитів до сервісів для тестування не виконували.
+
+macOS 14+, Apple silicon. This release distributes the Mac app. / macOS 14+, Apple silicon. Цей випуск містить програму Mac.
+]]></description>
+            <enclosure url="https://github.com/Lexus2016/deepl-on-free-models/releases/download/v2.0.8/DeepL-oFM-2.0.8.dmg" length="5193115" type="application/octet-stream" sparkle:edSignature="UfKYXlZgTRBl8JaaubvlO3cVN6B9jZJ2nkIIQHMVh3L8CYguftit19QEZI1FM6D440O+FjyUkaHzcbYUZaw9Cw=="/>
+        </item>
+        <item>
             <title>2.0.7</title>
             <pubDate>Sun, 29 Nov 2026 11:14:43 +0100</pubDate>
             <link>https://github.com/Lexus2016/deepl-on-free-models</link>
@@ -235,6 +257,6 @@ If you are on 1.0.6, this is the first update delivered through Sparkle.
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: 0IjWirHtFiRwA0dSsWXeNV5sb6JpfhqrpQVGgQa/j7o44e4/RFQ81hlnt9LZoJPMlrlIiCfMFzTSGc47YRKJBA==
-length: 20262
+edSignature: TgmNDVUhs46Gj06rgLgZ2ZyHR7KEkv8TU3LkoHJefsvx1JPhQo+fGbmKfGS5P8HgBy195ize9JwX6hqSbZSmBQ==
+length: 22974
 -->
