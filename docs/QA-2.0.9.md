@@ -25,6 +25,8 @@ The initial full iOS run failed at Safari selection: long press placed a caret i
 
 Primary Groq and backup Ollama Cloud translated public synthetic fixtures in four short requests total. No private pages/messages/clipboard were sent. Existing keys/models were preserved. Windows localization/command contracts passed. / Основний Groq і резервний Ollama Cloud переклали штучний відкритий текст: загалом чотири короткі запити. Особисті сторінки, повідомлення й буфер не надсилалися. Ключі й моделі збережено. Узгодженість перекладів і команд Windows перевірена.
 
+The first GitHub WebKit run found two keyboard-focus failures with the runner's default keyboard-navigation setting. Local macOS uses AppleKeyboardUIMode=3. CI now explicitly enables that same all-controls navigation before launching WebKit; focus and Enter assertions are unchanged. / Перший запуск WebKit на GitHub виявив дві невдалі перевірки фокуса через початкове налаштування клавіатурної навігації. Локальний Mac використовує AppleKeyboardUIMode=3. Середовище перевірки тепер явно вмикає цей самий режим до запуску WebKit; перевірки фокуса й Enter збережені.
+
 ## Scores and limitations / Оцінки й обмеження
 
 Scores cover the bounded checks above, not every site, language pair or device. / Оцінки стосуються перелічених перевірок, а не всіх сайтів, мов і пристроїв.

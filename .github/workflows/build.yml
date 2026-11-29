@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Enable keyboard navigation for WebKit tests
+        run: defaults write -g AppleKeyboardUIMode -int 3
       - name: Safari browser tests
         run: |
           npm ci --prefix safari
