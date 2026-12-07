@@ -11,9 +11,9 @@ The Windows application uses Rust and Tauri. It translates text and documents wi
 
 ### Text selection / Виділений текст
 
-The selection shortcut reads text exposed by Windows UI Automation and leaves the clipboard intact. If the source application does not expose the selection, copy it normally and use **Translate clipboard**.
+The selection shortcut reads text exposed by Windows UI Automation first, leaving the clipboard intact when supported. If the source application does not expose its selection via UI Automation (for example browsers, Electron apps, or PDF readers), it falls back to `Ctrl+C` (skipping password fields and terminals). If the app still blocks capture (such as an elevated window), copy the text normally and use **Translate clipboard**.
 
-Комбінація читатиме виділення, якщо програма-джерело надає його через Windows UI Automation. Вміст буфера обміну збережеться. Якщо програма не надає виділення, скопіюйте текст звичним способом і виберіть **Перекласти буфер обміну**.
+Комбінація спершу читає виділення через Windows UI Automation, зберігаючи буфер обміну. Якщо програма-джерело не надає виділення через UI Automation (наприклад браузери, Electron-програми або PDF-читачі), використовується запасне копіювання `Ctrl+C` (окрім полів паролів і терміналів). Якщо програма все одно блокує захоплення, скопіюйте текст звичним способом і виберіть **Перекласти буфер обміну**.
 
 ### Files / Файли
 
