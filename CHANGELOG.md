@@ -4,6 +4,24 @@ All notable changes to DeepL-oFM. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/).
 
+## [Windows 2.0.7] (2026-12-10)
+
+Windows only. The Mac, iPhone and Safari builds are unchanged (Mac stays at 2.0.9).
+
+- Translate selection now works in apps that do not expose their selection to Windows UI Automation. When no selection can be read that way, the app copies it with Ctrl+C and reads the clipboard.
+- The fallback replaces the current clipboard text. It never runs for password fields, after the focus changes, for an oversized selection, or in terminal windows, so the keystroke cannot reach a running command.
+- In editors where Ctrl+C without a selection copies the current line (for example VS Code), the hotkey translates that line.
+- Fix contributed by @acipat (#5).
+
+### Українською
+
+Лише Windows. Збірки для Mac, iPhone і Safari не змінилися (Mac лишається на 2.0.9).
+
+- Переклад виділеного тепер працює в програмах, які не віддають виділення через Windows UI Automation. Якщо виділення цим шляхом не прочитати, програма копіює його через Ctrl+C і читає буфер обміну.
+- Запасний шлях замінює поточний текст у буфері обміну. Він не спрацьовує для полів пароля, після зміни фокуса, для завеликого виділення та у вікнах терміналів, тож натискання не потрапить у команду, що виконується.
+- У редакторах, де Ctrl+C без виділення копіює поточний рядок (наприклад, VS Code), комбінація перекладе цей рядок.
+- Виправлення запропонував @acipat (#5).
+
 ## [2.0.9] (2026-11-29)
 
 Safari progress now has Retry after an error and a close button. Retry preserves completed text. Closing hides only the progress card; scrolling can still translate new text. The card automatically hides when the current area is complete.
