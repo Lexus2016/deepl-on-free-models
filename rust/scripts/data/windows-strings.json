@@ -127,7 +127,11 @@
     "This key cannot be used in a global shortcut.": "Цю клавішу не можна використати в глобальній комбінації.",
     "Global shortcuts are only available on Windows and macOS.": "Глобальні комбінації клавіш доступні лише у Windows і macOS.",
     "Global shortcuts could not be started.": "Не вдалося запустити глобальні комбінації клавіш.",
-    "Nothing was copied: another app is using the clipboard. Try again.": "Нічого не скопійовано: буфер обміну зайнятий іншою програмою. Спробуйте ще раз."
+    "Nothing was copied: another app is using the clipboard. Try again.": "Нічого не скопійовано: буфер обміну зайнятий іншою програмою. Спробуйте ще раз.",
+    "The two shortcuts were swapped.": "Комбінації поміняно місцями.",
+    "The settings could not be saved.": "Не вдалося зберегти налаштування.",
+    "The settings file could not be read. A copy was kept: %@": "Не вдалося прочитати файл налаштувань. Його копію збережено: %@",
+    "Show DeepL-oFM": "Показати DeepL-oFM"
   },
   "ru": {
     "%.1f s": "%.1f с",
@@ -257,7 +261,11 @@
     "This key cannot be used in a global shortcut.": "Эту клавишу нельзя использовать в глобальном сочетании.",
     "Global shortcuts are only available on Windows and macOS.": "Глобальные сочетания клавиш доступны только в Windows и macOS.",
     "Global shortcuts could not be started.": "Не удалось запустить глобальные сочетания клавиш.",
-    "Nothing was copied: another app is using the clipboard. Try again.": "Ничего не скопировано: буфер обмена занят другой программой. Попробуйте ещё раз."
+    "Nothing was copied: another app is using the clipboard. Try again.": "Ничего не скопировано: буфер обмена занят другой программой. Попробуйте ещё раз.",
+    "The two shortcuts were swapped.": "Сочетания поменялись местами.",
+    "The settings could not be saved.": "Не удалось сохранить настройки.",
+    "The settings file could not be read. A copy was kept: %@": "Не удалось прочитать файл настроек. Его копия сохранена: %@",
+    "Show DeepL-oFM": "Показать DeepL-oFM"
   },
   "de": {
     "%.1f s": "%.1f s",
@@ -387,7 +395,11 @@
     "This key cannot be used in a global shortcut.": "Diese Taste kann nicht in einem globalen Shortcut verwendet werden.",
     "Global shortcuts are only available on Windows and macOS.": "Globale Shortcuts gibt es nur unter Windows und macOS.",
     "Global shortcuts could not be started.": "Globale Shortcuts konnten nicht gestartet werden.",
-    "Nothing was copied: another app is using the clipboard. Try again.": "Nichts kopiert: Eine andere App verwendet gerade die Zwischenablage. Versuche es noch einmal."
+    "Nothing was copied: another app is using the clipboard. Try again.": "Nichts kopiert: Eine andere App verwendet gerade die Zwischenablage. Versuche es noch einmal.",
+    "The two shortcuts were swapped.": "Die beiden Tastenkürzel wurden getauscht.",
+    "The settings could not be saved.": "Die Einstellungen konnten nicht gespeichert werden.",
+    "The settings file could not be read. A copy was kept: %@": "Die Einstellungsdatei konnte nicht gelesen werden. Eine Kopie wurde aufbewahrt: %@",
+    "Show DeepL-oFM": "DeepL-oFM anzeigen"
   },
   "fr": {
     "%.1f s": "%.1f s",
@@ -517,7 +529,11 @@
     "This key cannot be used in a global shortcut.": "Cette touche ne peut pas être utilisée dans un raccourci global.",
     "Global shortcuts are only available on Windows and macOS.": "Les raccourcis globaux ne sont disponibles que sous Windows et macOS.",
     "Global shortcuts could not be started.": "Impossible de démarrer les raccourcis globaux.",
-    "Nothing was copied: another app is using the clipboard. Try again.": "Rien n’a été copié : une autre application utilise le presse-papiers. Réessayez."
+    "Nothing was copied: another app is using the clipboard. Try again.": "Rien n’a été copié : une autre application utilise le presse-papiers. Réessayez.",
+    "The two shortcuts were swapped.": "Les deux raccourcis ont été échangés.",
+    "The settings could not be saved.": "Impossible d’enregistrer les paramètres.",
+    "The settings file could not be read. A copy was kept: %@": "Impossible de lire le fichier de paramètres. Une copie a été conservée : %@",
+    "Show DeepL-oFM": "Afficher DeepL-oFM"
   },
   "es": {
     "%.1f s": "%.1f s",
@@ -647,7 +663,11 @@
     "This key cannot be used in a global shortcut.": "Esta tecla no se puede usar en un atajo global.",
     "Global shortcuts are only available on Windows and macOS.": "Los atajos globales solo están disponibles en Windows y macOS.",
     "Global shortcuts could not be started.": "No se pudieron iniciar los atajos globales.",
-    "Nothing was copied: another app is using the clipboard. Try again.": "No se copió nada: otra aplicación está usando el portapapeles. Inténtalo de nuevo."
+    "Nothing was copied: another app is using the clipboard. Try again.": "No se copió nada: otra aplicación está usando el portapapeles. Inténtalo de nuevo.",
+    "The two shortcuts were swapped.": "Se han intercambiado los dos atajos.",
+    "The settings could not be saved.": "No se pudieron guardar los ajustes.",
+    "The settings file could not be read. A copy was kept: %@": "No se pudo leer el archivo de ajustes. Se guardó una copia: %@",
+    "Show DeepL-oFM": "Mostrar DeepL-oFM"
   },
   "pl": {
     "%.1f s": "%.1f s",
@@ -777,7 +797,11 @@
     "This key cannot be used in a global shortcut.": "Tego klawisza nie można użyć w skrócie globalnym.",
     "Global shortcuts are only available on Windows and macOS.": "Skróty globalne są dostępne tylko w systemach Windows i macOS.",
     "Global shortcuts could not be started.": "Nie udało się uruchomić skrótów globalnych.",
-    "Nothing was copied: another app is using the clipboard. Try again.": "Nic nie skopiowano: schowka używa inna aplikacja. Spróbuj ponownie."
+    "Nothing was copied: another app is using the clipboard. Try again.": "Nic nie skopiowano: schowka używa inna aplikacja. Spróbuj ponownie.",
+    "The two shortcuts were swapped.": "Skróty zamieniono miejscami.",
+    "The settings could not be saved.": "Nie udało się zapisać ustawień.",
+    "The settings file could not be read. A copy was kept: %@": "Nie udało się odczytać pliku ustawień. Zachowano jego kopię: %@",
+    "Show DeepL-oFM": "Pokaż DeepL-oFM"
   },
   "pt": {
     "%.1f s": "%.1f s",
@@ -907,7 +931,11 @@
     "This key cannot be used in a global shortcut.": "Esta tecla não pode ser usada em um atalho global.",
     "Global shortcuts are only available on Windows and macOS.": "Os atalhos globais só estão disponíveis no Windows e no macOS.",
     "Global shortcuts could not be started.": "Não foi possível iniciar os atalhos globais.",
-    "Nothing was copied: another app is using the clipboard. Try again.": "Nada foi copiado: outro aplicativo está usando a área de transferência. Tente novamente."
+    "Nothing was copied: another app is using the clipboard. Try again.": "Nada foi copiado: outro aplicativo está usando a área de transferência. Tente novamente.",
+    "The two shortcuts were swapped.": "Os dois atalhos foram trocados.",
+    "The settings could not be saved.": "Não foi possível salvar as configurações.",
+    "The settings file could not be read. A copy was kept: %@": "Não foi possível ler o arquivo de configurações. Uma cópia foi mantida: %@",
+    "Show DeepL-oFM": "Mostrar DeepL-oFM"
   },
   "it": {
     "%.1f s": "%.1f s",
@@ -1037,6 +1065,10 @@
     "This key cannot be used in a global shortcut.": "Questo tasto non può essere usato in una scorciatoia globale.",
     "Global shortcuts are only available on Windows and macOS.": "Le scorciatoie globali sono disponibili solo su Windows e macOS.",
     "Global shortcuts could not be started.": "Impossibile avviare le scorciatoie globali.",
-    "Nothing was copied: another app is using the clipboard. Try again.": "Non è stato copiato nulla: un’altra app sta usando gli appunti. Riprova."
+    "Nothing was copied: another app is using the clipboard. Try again.": "Non è stato copiato nulla: un’altra app sta usando gli appunti. Riprova.",
+    "The two shortcuts were swapped.": "Le due scorciatoie sono state scambiate.",
+    "The settings could not be saved.": "Impossibile salvare le impostazioni.",
+    "The settings file could not be read. A copy was kept: %@": "Impossibile leggere il file delle impostazioni. Ne è stata conservata una copia: %@",
+    "Show DeepL-oFM": "Mostra DeepL-oFM"
   }
 }

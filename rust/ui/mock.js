@@ -791,6 +791,8 @@
   let fileTimer = 0;
   let writeTimer = 0;
   let writeChunkTimer = 0;
+  // While true the shell has released its global shortcuts.
+  let hotkeyRecording = false;
   let speakTimer = 0;
 
   // The keys `code_for` in crates/platform/src/hotkeys.rs can register, so a
@@ -1375,6 +1377,13 @@
       emit({ type: "stateChanged" });
       return clone(state.settings);
     },
+    set_hotkey_recording(args) {
+      hotkeyRecording = !!(args && args.active);
+      return null;
+    },
+    quit_app() {
+      return null;
+    },
     set_interface_language(args) {
       state.settings.interfaceLanguage = String((args && args.code) || "system");
       emit({ type: "interfaceLanguage", value: state.settings.interfaceLanguage });
@@ -1515,6 +1524,19 @@
     },
     getState() {
       return clone(state);
+    },
+    /** A global shortcut: Windows never shows it to the page while registered. */
+    pressGlobal(code, key) {
+      const target = document.activeElement || document.body;
+      const event = { code, key, ctrlKey: true, altKey: true, bubbles: true, cancelable: true };
+      const pressed = window.OFM_KEYS.comboFromEvent(event);
+      if (!hotkeyRecording && window.OFM_KEYS.sameCombo(pressed, state.settings.hotKey)) {
+        commands.translate_clipboard();
+      } else if (!hotkeyRecording && window.OFM_KEYS.sameCombo(pressed, state.settings.selectionHotKey)) {
+        commands.translate_selection();
+      } else {
+        target.dispatchEvent(new KeyboardEvent("keydown", event));
+      }
     },
     emit,
     catalog: CATALOG,

@@ -9,6 +9,8 @@
 
 use std::time::{Duration, Instant};
 
+use ofm_config::KeyCombo;
+
 /// Maximum captured selection length in UTF-16 code units, enforced uniformly
 /// across both UI Automation and clipboard reads.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -39,24 +41,38 @@ fn uia_timeout_budget(timeout: Duration) -> Duration {
     timeout.min(UIA_TIMEOUT_CAP)
 }
 
-/// Virtual keys that must be up before `Ctrl+C` is sent.
-///
-/// Not only the modifiers: while the letter of the shortcut is held, its
-/// auto-repeat reaches the target application, where it would replace the
-/// selected text or combine with the synthetic `Ctrl`. Mouse buttons (below
-/// 0x07) do not matter, and codes above 0xE2 are not physical keys.
+/// Shift, Ctrl, Alt and Win with their left and right variants.
 #[cfg_attr(not(windows), allow(dead_code))]
-const KEYS_TO_RELEASE: std::ops::RangeInclusive<u16> = 0x08..=0xE2;
+const MODIFIER_KEYS: [u16; 11] = [
+    0x10, 0xA0, 0xA1, 0x11, 0xA2, 0xA3, 0x12, 0xA4, 0xA5, 0x5B, 0x5C,
+];
 
-/// Wait until `is_down` is false for every key; `false` when time runs out.
+/// Virtual keys that must be up before `Ctrl+C` is sent: the modifiers and the
+/// key of the shortcut itself.
+///
+/// While that key is held, its auto-repeat reaches the target application,
+/// where it would replace the selected text or combine with the synthetic
+/// `Ctrl`. Other keys are not looked at: a gamepad, a remote or a broken driver
+/// can report one as held forever.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn keys_to_release(shortcut: &KeyCombo) -> Vec<u16> {
+    let (key, _) = crate::hotkeys::virtual_key(&shortcut.key);
+    MODIFIER_KEYS
+        .into_iter()
+        .chain(u16::try_from(key).ok().filter(|key| *key != 0))
+        .collect()
+}
+
+/// Wait until `is_down` is false for every one of `keys`; `false` when time
+/// runs out.
 ///
 /// Nothing is released on the user's behalf: a key the user still holds goes on
 /// repeating, and without its modifiers it would type into the document.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn wait_for_key_release(timeout: Duration, is_down: impl Fn(u16) -> bool) -> bool {
+fn wait_for_key_release(keys: &[u16], timeout: Duration, is_down: impl Fn(u16) -> bool) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
-        if !KEYS_TO_RELEASE.clone().any(&is_down) {
+        if !keys.iter().any(|key| is_down(*key)) {
             return true;
         }
         if Instant::now() >= deadline {
@@ -125,20 +141,21 @@ fn is_terminal_window_class(class_name: &str) -> bool {
 /// Return the text selected in the foreground window, or `None`.
 ///
 /// Call off the UI thread. On Windows this tries UI Automation within `timeout`
-/// first and falls back to `Ctrl+C` + clipboard once the keys are up; macOS uses `Cmd+C` and waits
-/// for the pasteboard update.
-pub fn capture(timeout: Duration) -> Option<String> {
+/// first and falls back to `Ctrl+C` + clipboard once the keys of `shortcut` are
+/// up; macOS uses `Cmd+C` and waits for the pasteboard update.
+pub fn capture(timeout: Duration, shortcut: &KeyCombo) -> Option<String> {
     #[cfg(windows)]
     {
-        windows_impl::capture(timeout)
+        windows_impl::capture(timeout, &keys_to_release(shortcut))
     }
     #[cfg(target_os = "macos")]
     {
+        let _ = shortcut;
         macos_impl::capture(timeout)
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let _ = timeout;
+        let _ = (timeout, shortcut);
         unsupported::log_once();
         None
     }
@@ -556,7 +573,11 @@ mod windows_impl {
         unsafe { read_locked_clipboard() }
     }
 
-    fn capture_via_clipboard(expected_focus: FocusSnapshot, deadline: Instant) -> Option<String> {
+    fn capture_via_clipboard(
+        expected_focus: FocusSnapshot,
+        deadline: Instant,
+        keys: &[u16],
+    ) -> Option<String> {
         if window_process_id(expected_focus.foreground) == std::process::id() {
             return None;
         }
@@ -567,7 +588,7 @@ mod windows_impl {
             }
         }
 
-        if !wait_for_key_release(KEY_RELEASE_WAIT, key_is_down) {
+        if !wait_for_key_release(keys, KEY_RELEASE_WAIT, key_is_down) {
             log::info!("the shortcut is still held; not sending Ctrl+C");
             return None;
         }
@@ -619,7 +640,7 @@ mod windows_impl {
         None
     }
 
-    pub(super) fn capture(timeout: Duration) -> Option<String> {
+    pub(super) fn capture(timeout: Duration, keys: &[u16]) -> Option<String> {
         if timeout.is_zero() {
             return None;
         }
@@ -636,7 +657,7 @@ mod windows_impl {
         match try_uia_capture(expected_focus, deadline) {
             UiaOutcome::Captured(text) => Some(text),
             UiaOutcome::Abort => None,
-            UiaOutcome::Fallback => capture_via_clipboard(expected_focus, deadline),
+            UiaOutcome::Fallback => capture_via_clipboard(expected_focus, deadline, keys),
         }
     }
 }
@@ -735,9 +756,10 @@ mod tests {
         if is_supported() {
             return;
         }
-        assert_eq!(capture(Duration::from_millis(5)), None);
+        let shortcut = KeyCombo::selection();
+        assert_eq!(capture(Duration::from_millis(5), &shortcut), None);
         // A second call must not panic or block either.
-        assert_eq!(capture(Duration::ZERO), None);
+        assert_eq!(capture(Duration::ZERO, &shortcut), None);
     }
 
     #[test]
@@ -811,19 +833,29 @@ mod tests {
     /// synthetic `Ctrl+C` just like the modifiers do.
     #[test]
     fn a_held_shortcut_letter_blocks_the_copy() {
-        const VK_LETTER_C: u16 = 0x43;
+        const VK_LETTER_D: u16 = 0x44;
+        let keys = keys_to_release(&KeyCombo::selection());
         let short = Duration::from_millis(30);
-        assert!(!wait_for_key_release(short, |key| key == VK_LETTER_C));
-        assert!(wait_for_key_release(short, |_| false));
-        // A pressed mouse button is part of selecting, not of the shortcut.
-        assert!(wait_for_key_release(short, |key| key == 0x01));
+        assert!(!wait_for_key_release(&keys, short, |key| key == VK_LETTER_D));
+        assert!(!wait_for_key_release(&keys, short, |key| key == 0x11));
+        assert!(wait_for_key_release(&keys, short, |_| false));
 
         let released_at = Instant::now() + Duration::from_millis(40);
         assert!(
-            wait_for_key_release(Duration::from_secs(5), |key| {
-                key == VK_LETTER_C && Instant::now() < released_at
+            wait_for_key_release(&keys, Duration::from_secs(5), |key| {
+                key == VK_LETTER_D && Instant::now() < released_at
             }),
             "the copy goes ahead as soon as the key is up"
         );
+    }
+
+    /// A gamepad button, a media key or a code no keyboard has.
+    #[test]
+    fn a_stuck_foreign_key_does_not_disable_the_capture() {
+        let keys = keys_to_release(&KeyCombo::selection());
+        let own: Vec<u16> = MODIFIER_KEYS.into_iter().chain([0x44]).collect();
+        assert!(wait_for_key_release(&keys, Duration::ZERO, |key| {
+            !own.contains(&key)
+        }));
     }
 }

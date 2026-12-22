@@ -181,55 +181,85 @@ impl AppSettings {
     /// Unknown keys are ignored, bad values fall back to their defaults, and a
     /// stray `api_key` in the file is ignored because keys live in `ofm-store`.
     pub fn load_from(path: &Path) -> Self {
-        let raw = match fs::read_to_string(path) {
-            Ok(raw) => raw,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Self::default(),
-            Err(error) => {
-                log::warn!("cannot read settings {}: {error}", path.display());
-                unread_files().insert(path.to_path_buf());
-                return Self::default();
+        for attempt in 1..=READ_ATTEMPTS {
+            match Self::read(path) {
+                Ok(settings) => {
+                    unread_files().remove(path);
+                    return settings;
+                }
+                // Another program may hold the file for a moment.
+                Err(ReadError::Locked(_)) if attempt < READ_ATTEMPTS => {
+                    std::thread::sleep(READ_PAUSE);
+                }
+                Err(error) => {
+                    log::warn!("cannot load settings {}: {error:?}", path.display());
+                    unread_files().insert(path.to_path_buf());
+                    break;
+                }
             }
-        };
-        match serde_json::from_str::<Value>(&raw) {
-            Ok(document) => {
-                unread_files().remove(path);
-                Self::from_json(&document)
-            }
-            Err(error) => {
-                log::warn!("settings {} is not valid JSON: {error}", path.display());
-                unread_files().insert(path.to_path_buf());
-                Self::default()
-            }
+        }
+        Self::default()
+    }
+
+    /// The settings of a file that could not be read when it was loaded, if it
+    /// can be read now.
+    ///
+    /// Ask before every change: without it the defaults used in the meantime
+    /// would be written over the user's settings.
+    pub fn recover_from(path: &Path) -> Option<Self> {
+        if !unread_files().contains(path) {
+            return None;
+        }
+        let settings = Self::read(path).ok()?;
+        unread_files().remove(path);
+        Some(settings)
+    }
+
+    fn read(path: &Path) -> Result<Self, ReadError> {
+        match fs::read_to_string(path) {
+            Ok(raw) => serde_json::from_str::<Value>(&raw)
+                .map(|document| Self::from_json(&document))
+                .map_err(ReadError::Damaged),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(ReadError::Locked(error)),
         }
     }
 
     /// Write the settings to the platform default location.
-    pub fn save(&self) {
-        self.save_to(&Self::default_path());
+    ///
+    /// Returns the copy made of a file that could not be read.
+    pub fn save(&self) -> Option<PathBuf> {
+        self.save_to(&Self::default_path())
     }
 
     /// Write the settings document atomically; failures are logged, never raised.
-    pub fn save_to(&self, path: &Path) {
+    ///
+    /// Returns the copy made of a file that could not be read.
+    pub fn save_to(&self, path: &Path) -> Option<PathBuf> {
         let document = self.to_json();
         let text = match serde_json::to_string_pretty(&document) {
             Ok(text) => text,
             Err(error) => {
                 log::warn!("cannot prepare settings for {}: {error}", path.display());
-                return;
+                return None;
             }
         };
         let mut payload = text;
         payload.push('\n');
         // The defaults loaded in place of a file that could not be read must
         // not destroy it: keep the user's file next to the new one.
+        let mut kept = None;
         if unread_files().contains(path) {
             let backup = path.with_file_name(BACKUP_NAME);
             match fs::copy(path, &backup) {
-                Ok(_) => log::warn!("kept the unreadable settings as {}", backup.display()),
+                Ok(_) => {
+                    log::warn!("kept the unreadable settings as {}", backup.display());
+                    kept = Some(backup);
+                }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => {
                     log::warn!("not replacing unreadable settings: {error}");
-                    return;
+                    return None;
                 }
             }
             unread_files().remove(path);
@@ -237,6 +267,7 @@ impl AppSettings {
         if let Err(error) = write_atomic(path, &payload) {
             log::warn!("cannot save settings to {}: {error}", path.display());
         }
+        kept
     }
 
     /// `%APPDATA%\DeepL-oFM\settings.json`, or the POSIX equivalent.
@@ -698,6 +729,19 @@ fn number_f64(value: f64) -> Value {
     serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number)
 }
 
+/// Attempts to read a settings file that another program holds.
+const READ_ATTEMPTS: u32 = 5;
+/// Pause between two attempts.
+const READ_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Why an existing settings file could not be loaded.
+#[derive(Debug)]
+#[allow(dead_code)] // the causes are only logged
+enum ReadError {
+    Locked(io::Error),
+    Damaged(serde_json::Error),
+}
+
 /// Settings files that exist but could not be loaded in this process.
 fn unread_files() -> std::sync::MutexGuard<'static, BTreeSet<PathBuf>> {
     static UNREAD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
@@ -1020,7 +1064,8 @@ mod tests {
 
         // A save repairs the file.
         settings.temperature = 0.3;
-        settings.save_to(&path);
+        let backup = path.with_file_name(BACKUP_NAME);
+        assert_eq!(settings.save_to(&path), Some(backup));
         assert_eq!(
             read_json(&path)["temperature"].as_f64(),
             Some(0.3),
@@ -1031,6 +1076,24 @@ mod tests {
             "{ this is not json",
             "the unreadable file must survive the save"
         );
+    }
+
+    #[test]
+    fn a_file_that_can_be_read_again_is_not_replaced() {
+        let temp = TempDir::new();
+        let path = temp.settings_path();
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        // Half written by a synchronisation tool, complete a moment later.
+        fs::write(&path, "{ \"temperature\": 0.2").expect("write");
+        assert_eq!(AppSettings::load_from(&path).temperature, 0.7);
+        assert!(AppSettings::recover_from(&path).is_none(), "still damaged");
+        fs::write(&path, "{ \"temperature\": 0.2 }").expect("write");
+
+        let settings = AppSettings::recover_from(&path).expect("the user's settings");
+        assert_eq!(settings.temperature, 0.2);
+        assert!(AppSettings::recover_from(&path).is_none(), "only once");
+        assert_eq!(settings.save_to(&path), None, "no copy is needed");
+        assert!(!path.with_file_name(BACKUP_NAME).exists());
     }
 
     #[test]

@@ -689,6 +689,7 @@
       selectionHotkeyMessage: "",
       loginItemStatus: "disabled",
       loginItemError: null,
+      settingsNotice: null,
       fileJob: null,
       write: normalizeWrite(null),
       historyError: false,
@@ -766,6 +767,7 @@
       "disabled"
     );
     state.loginItemError = pick(raw, ["loginItemError", "login_item_error"], null) || null;
+    state.settingsNotice = pick(raw, ["settingsNotice", "settings_notice"], null) || null;
     state.fileJob = normalizeFileJob(pick(raw, ["fileJob", "file_job"], null));
     state.write = normalizeWrite(pick(raw, ["write"], null));
     state.historyError = asBool(pick(raw, ["historyError", "history_error"], false), false);
@@ -1012,6 +1014,7 @@
       "progressPercent",
       "stopBtn",
       "resultError",
+      "errorTitle",
       "errorText",
       "retryBtn",
       "errorBanner",
@@ -1538,7 +1541,9 @@
       message = tr("Could not read or save translation history.");
     }
     if (!message) {
-      message = [state.hotkeyMessage, state.selectionHotkeyMessage].filter(Boolean).join(" ");
+      message = [state.settingsNotice, state.hotkeyMessage, state.selectionHotkeyMessage]
+        .filter(Boolean)
+        .join(" ");
     }
     els.statusError.textContent = message;
     els.statusError.title = message;
@@ -1625,6 +1630,10 @@
 
     if (showError) {
       els.errorText.textContent = errorMessage;
+      // Without a source text nothing was translated: the message is about the
+      // clipboard or the selection, and there is nothing to retry.
+      els.errorTitle.hidden = !state.sourceText.trim();
+      els.retryBtn.hidden = !state.sourceText.trim();
     }
 
     const banner = !!errorMessage && !translating && hasResult;
@@ -2163,7 +2172,8 @@
         applied: local.settingsApplied,
       };
     }
-    [els.confirmDialog, els.languageDialog, els.catalogDialog].forEach((dialog) => {
+    answerConfirm(false);
+    [els.languageDialog, els.catalogDialog].forEach((dialog) => {
       if (dialog.open) dialog.close();
     });
     if (!els.settingsDialog.open) return;
@@ -2200,7 +2210,7 @@
     render();
     if (changed) {
       try {
-        await invoke("save_settings", { settings: settingsPayload(snapshot) });
+        await saveToCore(settingsPayload(snapshot));
         // Confirm the controller really is back on the snapshot (rather than
         // trusting the form we restored).
         const restored = await invoke("get_settings");
@@ -3026,6 +3036,12 @@
     return payload;
   }
 
+  /** Shortcuts must be live again before the core registers new ones. */
+  async function saveToCore(settings) {
+    await hotkeyRecording;
+    return invoke("save_settings", { settings: settings });
+  }
+
   async function saveSettings() {
     const settings = collectSettings();
     if (!settings.model) {
@@ -3045,7 +3061,7 @@
       // Exactly one save with the final object; Connect/Load are reverted by
       // Cancel when the user backs out. A shortcut the system refuses rejects
       // the call and leaves the previous settings in force.
-      await invoke("save_settings", { settings: settingsPayload(settings) });
+      await saveToCore(settingsPayload(settings));
       // Keep the controller's i18n state in step even when save_settings does
       // not reload the catalogue itself.
       if (language && language !== previousLanguage) {
@@ -3074,7 +3090,7 @@
     try {
       // The contract exposes no per-request connection probe, so the draft is
       // persisted before probing. See ui/README.md.
-      await invoke("save_settings", { settings: settingsPayload(settings) });
+      await saveToCore(settingsPayload(settings));
       local.settingsApplied = true;
       showSettingsError("");
       await invoke("connect_and_load_models");
@@ -3092,7 +3108,7 @@
   async function loadFallbackModels() {
     const settings = collectSettings();
     try {
-      await invoke("save_settings", { settings: settingsPayload(settings) });
+      await saveToCore(settingsPayload(settings));
       local.settingsApplied = true;
       showSettingsError("");
       await invoke("load_fallback_models");
@@ -3105,28 +3121,69 @@
 
   /* --------------------------------------------------------------- hotkeys */
 
-  function startCapture(which) {
+  // Windows delivers a registered combination to the shortcut handler and never
+  // to the page, so the core releases ours while a field records. The calls are
+  // chained: a late "stop" must not follow the next "start".
+  let hotkeyRecording = Promise.resolve();
+  let captureCount = 0;
+  let captureTimer = 0;
+
+  function setHotkeyRecording(active) {
+    hotkeyRecording = hotkeyRecording
+      .then(() => invoke("set_hotkey_recording", { active: active }))
+      .catch((error) => showError(error));
+    return hotkeyRecording;
+  }
+
+  async function startCapture(which) {
     if (!local.settingsDraft) return;
     stopCapture();
     local.capture = which;
+    captureCount += 1;
+    const capture = captureCount;
     const field = which === "standard" ? els.hotkeyStandard : els.hotkeySelection;
     field.classList.add("is-capturing");
     field.textContent = tr("Press a combination…");
-    document.addEventListener("keydown", captureKeydown, true);
+    // The core takes its shortcuts back after the same time.
+    clearTimeout(captureTimer);
+    captureTimer = setTimeout(stopCapture, 60000);
+    await setHotkeyRecording(true);
+    // The recording may have ended, or moved to the other field, meanwhile.
+    if (local.capture && capture === captureCount) {
+      document.addEventListener("keydown", captureKeydown, true);
+    }
   }
 
   function stopCapture() {
     if (!local.capture) return;
-    const which = local.capture;
     local.capture = null;
-    const field = which === "standard" ? els.hotkeyStandard : els.hotkeySelection;
-    field.classList.remove("is-capturing");
+    clearTimeout(captureTimer);
     document.removeEventListener("keydown", captureKeydown, true);
-    const draft = local.settingsDraft;
-    if (draft) {
-      field.textContent = comboDisplay(which === "standard" ? draft.hotKey : draft.selectionHotKey);
-    }
+    void setHotkeyRecording(false);
+    paintHotkeys();
     hideHotkeyError();
+  }
+
+  function paintHotkeys() {
+    els.hotkeyStandard.classList.remove("is-capturing");
+    els.hotkeySelection.classList.remove("is-capturing");
+    const draft = local.settingsDraft;
+    if (!draft) return;
+    els.hotkeyStandard.textContent = comboDisplay(draft.hotKey);
+    els.hotkeySelection.textContent = comboDisplay(draft.selectionHotKey);
+  }
+
+  /** Give a combination to one action; the other one takes over the old one. */
+  function assignHotkey(name, combo) {
+    const draft = local.settingsDraft;
+    const other = name === "hotKey" ? "selectionHotKey" : "hotKey";
+    if (KEYS.sameCombo(combo, draft[other])) {
+      draft[other] = draft[name];
+      showToast(tr("The two shortcuts were swapped."));
+    }
+    draft[name] = combo;
+    showSettingsError("");
+    paintHotkeys();
   }
 
   function showHotkeyError(message) {
@@ -3161,16 +3218,9 @@
       showHotkeyError(tr("At least one modifier is required — Ctrl or Alt. Press Esc to cancel."));
       return;
     }
-    const standard = local.capture === "standard";
-    if (KEYS.sameCombo(combo, standard ? draft.selectionHotKey : draft.hotKey)) {
-      showHotkeyError(tr("This shortcut is already used for the other action."));
-      return;
-    }
-    if (standard) draft.hotKey = combo;
-    else draft.selectionHotKey = combo;
-    // Repaints the field from the draft.
+    const name = local.capture === "standard" ? "hotKey" : "selectionHotKey";
     stopCapture();
-    showSettingsError("");
+    assignHotkey(name, combo);
   }
 
   /* --------------------------------------------------------------- catalogue */
@@ -3635,8 +3685,10 @@
       });
   }
 
-  function startFileTranslation(path, target) {
+  async function startFileTranslation(path, target) {
     if (!path) return;
+    // A new run deletes the staged result of the previous one.
+    if (!(await mayDropFileJob())) return;
     const code =
       target === undefined || target === null || target === ""
         ? local.fileTarget || defaultFileTarget()
@@ -3674,6 +3726,18 @@
       text: "Your unsaved result will be lost and a running translation will stop.",
       ok: "Discard",
     });
+  }
+
+  /** The shell holds back Quit while a document would be lost. */
+  async function confirmQuit() {
+    yieldDialogs();
+    selectTab("files");
+    const agreed = await askConfirm({
+      title: "Quit DeepL-oFM",
+      text: "Your unsaved result will be lost and a running translation will stop.",
+      ok: "Quit",
+    });
+    if (agreed) send("quit_app");
   }
 
   async function clearFile() {
@@ -3942,6 +4006,9 @@
       }
     }
 
+    if (state.settingsNotice && state.settingsNotice !== previous.settingsNotice) {
+      showToast(state.settingsNotice, true);
+    }
     if (!local.fileTarget) local.fileTarget = defaultFileTarget();
     if (state.settings.interfaceLanguage !== previous.settings.interfaceLanguage) {
       document.documentElement.lang = uiLanguageCode();
@@ -3990,6 +4057,9 @@
     switch (type) {
       case "startup":
         if (local.firstStateLoaded) void applyStartup();
+        return;
+      case "quitrequested":
+        void confirmQuit();
         return;
       case "statechanged":
         if (value && typeof value === "object" && "tab" in value) applyState(value);
@@ -4826,13 +4896,11 @@
     });
     els.resetHotkey.addEventListener("click", () => {
       if (!local.settingsDraft) return;
-      local.settingsDraft.hotKey = { key: "t", ctrl: true, alt: true, shift: false, meta: false };
-      els.hotkeyStandard.textContent = comboDisplay(local.settingsDraft.hotKey);
+      assignHotkey("hotKey", { key: "t", ctrl: true, alt: true, shift: false, meta: false });
     });
     els.resetSelectionHotkey.addEventListener("click", () => {
       if (!local.settingsDraft) return;
-      local.settingsDraft.selectionHotKey = { key: "d", ctrl: true, alt: true, shift: false, meta: false };
-      els.hotkeySelection.textContent = comboDisplay(local.settingsDraft.selectionHotKey);
+      assignHotkey("selectionHotKey", { key: "d", ctrl: true, alt: true, shift: false, meta: false });
     });
 
     document.querySelectorAll("[data-url]").forEach((button) => {
@@ -4917,6 +4985,13 @@
     }
     if (startup.tab && TABS.includes(String(startup.tab))) {
       selectTab(String(startup.tab));
+    }
+    if (startup.openFile) {
+      // From a second launch: the question about the current document comes first.
+      yieldDialogs();
+      selectTab("files");
+      local.fileSource = "auto";
+      await startFileTranslation(String(startup.openFile));
     }
     if (startup.catalog) openCatalog();
   }

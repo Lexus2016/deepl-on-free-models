@@ -299,6 +299,7 @@ async fn translate(args: TextArgs) -> Result<(), String> {
         cancel: None,
         on_progress: None,
         on_partial: None,
+        fallback_shown: None,
     };
 
     let output = translator
@@ -363,6 +364,7 @@ async fn translate_file(args: FileArgs) -> Result<(), String> {
                 cancel: None,
                 on_progress: None,
                 on_partial: None,
+                fallback_shown: None,
             };
             // The document writer is synchronous; `block_in_place` hands the
             // worker thread over so `block_on` is legal here.
@@ -373,7 +375,7 @@ async fn translate_file(args: FileArgs) -> Result<(), String> {
                     if let Some(error) = output.interrupted_by {
                         return Err(error.message());
                     }
-                    translated = true;
+                    translated |= !output.unchanged;
                     failures += output.warnings;
                     Ok(output.text)
                 }

@@ -11,7 +11,9 @@
 mod commands;
 mod updates;
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use ofm_app::{AppController, AppEvent};
 use tauri::{Emitter, Manager};
@@ -22,6 +24,7 @@ pub struct Shared {
     /// Command-line actions awaiting consumption by the frontend.
     pub startup: Mutex<Startup>,
     pub updates: updates::Updates,
+    quit: QuitGuard,
 }
 
 /// Command-line actions the window applies after it has loaded.
@@ -34,6 +37,9 @@ pub struct Startup {
     pub write_text: Option<String>,
     /// Tab requested on the command line.
     pub tab: Option<String>,
+    /// Document to translate. Only a second launch leaves it to the window,
+    /// which asks before a running job or an unsaved result is replaced.
+    pub open_file: Option<String>,
 }
 
 /// Parse the flags the Python build accepted so existing shortcuts keep working.
@@ -54,9 +60,9 @@ fn parse_arguments(arguments: &[String]) -> Option<Startup> {
                 match argument {
                     "--tab" => startup.tab = Some(value),
                     "--write-text" => startup.write_text = Some(value),
-                    // `--prefill` and the file flags are applied to the
-                    // controller before the webview loads, so they are not part
-                    // of the startup payload.
+                    "--open-file" | "--translate-file" => startup.open_file = Some(value),
+                    // `--prefill` is applied to the controller before the
+                    // webview loads, so it is not part of the payload.
                     _ => {}
                 }
                 index += 1;
@@ -105,13 +111,8 @@ fn apply_startup_actions(controller: &Arc<AppController>, arguments: &[String]) 
                     index += 1;
                 }
             }
-            "--open-file" | "--translate-file" => {
-                if let Some(value) = arguments.get(index + 1) {
-                    controller.set_tab("files");
-                    controller.start_file_translation(std::path::Path::new(value), None);
-                    index += 1;
-                }
-            }
+            // The caller decides when the document is translated.
+            "--open-file" | "--translate-file" => index += 1,
             "--write-text" if arguments.get(index + 1).is_some() => {
                 controller.set_tab("write");
                 index += 1;
@@ -127,9 +128,10 @@ fn apply_startup_actions(controller: &Arc<AppController>, arguments: &[String]) 
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let Some(startup) = parse_arguments(&arguments) else {
+    let Some(mut startup) = parse_arguments(&arguments) else {
         return;
     };
+    let open_file = startup.open_file.take();
     let debug = arguments.iter().any(|argument| argument == "--debug");
     let console =
         env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(if debug {
@@ -152,7 +154,7 @@ fn main() {
     }
 
     builder
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             let arguments = argv.get(1..).unwrap_or_default();
             let Some(startup) = parse_arguments(arguments) else {
                 return;
@@ -160,7 +162,11 @@ fn main() {
             show_main_window(app);
             let shared = app.state::<Shared>();
             apply_startup_actions(&shared.controller, arguments);
-            if startup.catalog || startup.write_text.is_some() || startup.tab.is_some() {
+            if startup.catalog
+                || startup.write_text.is_some()
+                || startup.tab.is_some()
+                || startup.open_file.is_some()
+            {
                 {
                     let mut pending = shared.startup.lock().unwrap_or_else(|p| p.into_inner());
                     pending.catalog |= startup.catalog;
@@ -169,6 +175,11 @@ fn main() {
                     }
                     if startup.write_text.is_some() {
                         pending.write_text = startup.write_text;
+                    }
+                    if let Some(path) = startup.open_file {
+                        // Relative to the folder of the other process.
+                        let path = Path::new(&cwd).join(path);
+                        pending.open_file = Some(path.to_string_lossy().into_owned());
                     }
                 }
                 let _ = app.emit("app://event", serde_json::json!({ "type": "startup" }));
@@ -180,6 +191,7 @@ fn main() {
             controller: Arc::clone(&controller),
             startup: Mutex::new(startup),
             updates: updates::Updates::default(),
+            quit: QuitGuard::default(),
         })
         .setup(move |app| {
             install_tray(&app.handle().clone())?;
@@ -196,6 +208,9 @@ fn main() {
                         Ok(event) => {
                             if matches!(event, AppEvent::Settings { .. }) {
                                 sync_tray_visibility(&tray_handle, &tray_controller);
+                            }
+                            if matches!(event, AppEvent::InterfaceLanguage { .. }) {
+                                translate_tray(&tray_handle);
                             }
                             if let Ok(payload) = serde_json::to_value(&event) {
                                 let _ = handle.emit("app://event", payload);
@@ -214,23 +229,32 @@ fn main() {
             controller.check_connection();
             controller.warm_up();
             apply_startup_actions(&controller, &arguments);
+            if let Some(path) = &open_file {
+                controller.set_tab("files");
+                controller.start_file_translation(Path::new(path), None);
+            }
             #[cfg(feature = "updater-smoke")]
             updates::run_smoke(app.handle(), &arguments);
             sync_tray_visibility(&app.handle().clone(), &controller);
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let controller = window.app_handle().state::<Shared>().controller.clone();
-                // Closing hides the window when the app lives in the tray; on
-                // macOS a window-less app stays reachable through the Dock.
-                if controller.show_in_menu_bar() || cfg!(target_os = "macos") {
+            let controller = window.app_handle().state::<Shared>().controller.clone();
+            match event {
+                // The recorder is out of reach now: the shortcuts work again.
+                tauri::WindowEvent::Focused(false) => controller.set_hotkey_recording(false),
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    controller.set_hotkey_recording(false);
                     api.prevent_close();
-                    let _ = window.hide();
-                } else if cfg!(windows) {
-                    api.prevent_close();
-                    updates::quit(window.app_handle());
+                    // Closing hides the window when the app lives in the tray;
+                    // on macOS a window-less app stays reachable in the Dock.
+                    if controller.show_in_menu_bar() || cfg!(target_os = "macos") {
+                        let _ = window.hide();
+                    } else {
+                        request_quit(window.app_handle());
+                    }
                 }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -292,6 +316,8 @@ fn main() {
             commands::reveal_in_folder,
             commands::pick_file,
             commands::get_translations,
+            commands::set_hotkey_recording,
+            commands::quit_app,
         ])
         .build(context)
         .expect("failed to build DeepL-oFM")
@@ -318,7 +344,7 @@ fn main() {
 /// Register both global shortcuts and dispatch them from a polling thread.
 fn install_hotkeys(app: &tauri::AppHandle, controller: Arc<AppController>) {
     use ofm_platform::hotkeys::{
-        run_hotkey_loop, HotkeyChange, HotkeyManager, MESSAGE_UNSUPPORTED,
+        run_hotkey_loop, HotkeyManager, HotkeyRequest, MESSAGE_UNSUPPORTED,
     };
     use std::sync::mpsc::channel;
 
@@ -333,7 +359,7 @@ fn install_hotkeys(app: &tauri::AppHandle, controller: Arc<AppController>) {
     // thread, which is also where the OS expects them.  The captures
     // themselves run on worker threads: a slow clipboard read or a panicking
     // conversion must never stop the loop that keeps the shortcuts alive.
-    let (updates, changes) = channel::<HotkeyChange>();
+    let (updates, changes) = channel::<HotkeyRequest>();
     let settings = controller.state().settings;
     let _ = updates.send((settings.hot_key, settings.selection_hot_key).into());
     // The settings dialog waits for the answer before anything is saved.
@@ -473,8 +499,9 @@ fn install_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    let show = MenuItem::with_id(app, "show", "Show DeepL-oFM", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit DeepL-oFM", true, None::<&str>)?;
+    let [show, quit] = tray_texts();
+    let show = MenuItem::with_id(app, "show", show, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &quit])?;
 
     // The Windows convention - left click opens the window, right click opens
@@ -490,7 +517,7 @@ fn install_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>
         .show_menu_on_left_click(!left_click_opens)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show_main_window(app),
-            "quit" => updates::quit(app),
+            "quit" => request_quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -518,7 +545,60 @@ fn install_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>
     }
 
     builder.build(app)?;
+    app.manage(TrayMenu { show, quit });
     Ok(())
+}
+
+/// The tray menu entries, kept to change their language.
+struct TrayMenu {
+    show: tauri::menu::MenuItem<tauri::Wry>,
+    quit: tauri::menu::MenuItem<tauri::Wry>,
+}
+
+/// "Show" and "Quit" in the interface language.
+fn tray_texts() -> [String; 2] {
+    ["Show DeepL-oFM", "Quit DeepL-oFM"].map(ofm_app::localized)
+}
+
+fn translate_tray(app: &tauri::AppHandle) {
+    if let Some(menu) = app.try_state::<TrayMenu>() {
+        let [show, quit] = tray_texts();
+        let _ = menu.show.set_text(show);
+        let _ = menu.quit.set_text(quit);
+    }
+}
+
+/// How soon a second quit means "yes, really".
+const QUIT_AGAIN: Duration = Duration::from_secs(10);
+
+/// Holds a quit back once while a document would be lost.
+///
+/// The window asks the user. A window that does not answer cannot keep the app
+/// open: quitting again within [`QUIT_AGAIN`] always works.
+#[derive(Default)]
+struct QuitGuard(Mutex<Option<Instant>>);
+
+impl QuitGuard {
+    fn allows(&self, would_lose_work: bool, now: Instant) -> bool {
+        let mut asked = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let again = asked.is_some_and(|at| now.saturating_duration_since(at) < QUIT_AGAIN);
+        *asked = Some(now);
+        !would_lose_work || again
+    }
+}
+
+/// Quit, or let the window ask first when a document is running or not saved.
+fn request_quit(app: &tauri::AppHandle) {
+    let shared = app.state::<Shared>();
+    let job = shared.controller.state().file_job;
+    let would_lose_work = job.is_some_and(|job| job.would_be_lost());
+    if shared.quit.allows(would_lose_work, Instant::now()) {
+        updates::quit(app);
+        return;
+    }
+    show_main_window(app);
+    let event = serde_json::to_value(AppEvent::QuitRequested).unwrap_or_default();
+    let _ = app.emit("app://event", event);
 }
 
 #[cfg(test)]
@@ -546,6 +626,45 @@ mod tests {
         fn focus(&self) {
             let reachable = *self.visible.borrow() && !*self.minimised.borrow();
             self.focused.replace(reachable);
+        }
+    }
+
+    #[test]
+    fn a_document_from_the_command_line_is_left_to_the_window() {
+        for flag in ["--open-file", "--translate-file"] {
+            let arguments = [flag, "report.docx", "--tab", "files"].map(String::from);
+            let startup = parse_arguments(&arguments).expect("startup");
+            let payload = serde_json::to_value(startup).expect("json");
+            assert_eq!(payload["openFile"], "report.docx");
+            assert_eq!(payload["tab"], "files");
+        }
+    }
+
+    #[test]
+    fn quitting_asks_once_when_a_document_would_be_lost() {
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        assert!(QuitGuard::default().allows(false, start));
+
+        let guard = QuitGuard::default();
+        assert!(!guard.allows(true, start));
+        assert!(!guard.allows(true, after(11)), "asked again after a while");
+        assert!(guard.allows(true, after(15)), "the user insists");
+
+        let event = serde_json::to_value(AppEvent::QuitRequested).expect("json");
+        assert_eq!(event, serde_json::json!({ "type": "quitRequested" }));
+    }
+
+    #[test]
+    fn the_tray_menu_speaks_the_interface_language() {
+        use ofm_i18n::{set_language, AppLanguage};
+        for (language, expected) in [
+            (AppLanguage::En, ["Show DeepL-oFM", "Quit DeepL-oFM"]),
+            (AppLanguage::Uk, ["Показати DeepL-oFM", "Вийти з DeepL-oFM"]),
+            (AppLanguage::De, ["DeepL-oFM anzeigen", "DeepL-oFM beenden"]),
+        ] {
+            set_language(language);
+            assert_eq!(tray_texts(), expected);
         }
     }
 

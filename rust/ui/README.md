@@ -136,7 +136,7 @@ minimum of 960×620. Events are emitted as `app://event` with a serialised
 `ofm_app::AppEvent`; the UI subscribes with
 `window.__TAURI__.event.listen("app://event", …)`.
 
-`app.js` calls exactly the 50 commands below through
+`app.js` calls exactly the commands below through
 `window.__TAURI__.core.invoke(name, args)`. Tauri renames camelCase wire keys to
 the snake_case Rust parameters, e.g. `{ modelId }` binds `model_id`. A command
 that does not exist in `crates/desktop/src/commands.rs` is a bug in this file —
@@ -191,9 +191,11 @@ that does not exist in `crates/desktop/src/commands.rs` is a bug in this file �
 | `open_url` | `url` | — |
 | `reveal_in_folder` | `path` | — |
 | `pick_file` | — | absolute path or `null` |
+| `set_hotkey_recording` | `active` (bool) | —; releases the global shortcuts while a field records |
+| `quit_app` | — | — (the answer to a `quitRequested` event) |
 | `get_translations` | — | `{ "English key": "translation" }` |
 | `get_diagnostics` | — | `{ settingsPath, historyPath, secretBackend, version, interfaceLanguage, providerCount, catalogCount }` |
-| `get_startup` | — | `{ catalog, writeText, tab }` |
+| `get_startup` | — | `{ catalog, writeText, tab, openFile }` |
 
 `save_translated_file` and `translate_file` receive an **absolute path**, never
 file contents. Files arrive through `pick_file` and Tauri's native
@@ -232,6 +234,8 @@ webview loads, so the snapshot reflects them. The remaining actions arrive from
 `get_startup` and are applied once:
 
 - `catalog: true` opens the model catalogue;
+- `openFile` (second launch only) translates that document, after a question when
+  a job is running or a result is unsaved;
 - `writeText` fills the Write editor and switches to the Write tab;
 - `tab` selects that tab.
 
@@ -321,7 +325,10 @@ catalogue is open on top of Settings, `Esc` closes the catalogue first. Global
 shortcuts never fire while a modal dialog is open.
 
 Hot-key capture fields swallow the next combination and require Ctrl or Alt.
-`Esc`, leaving the field and closing the dialog end the capture.
+`Esc`, leaving the field, closing the dialog and 60 seconds end the capture.
+Pressing the combination of the other action swaps the two. Punctuation counts
+only where the key types its US character or the layout is not Latin; elsewhere
+Windows would register a different key.
 
 ## Accessibility
 

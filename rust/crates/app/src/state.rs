@@ -141,6 +141,12 @@ impl FileJob {
         }
     }
 
+    /// Whether quitting now would lose a running job or an unsaved result.
+    pub fn would_be_lost(&self) -> bool {
+        matches!(self.state.as_str(), "reading" | "translating" | "writing")
+            || (self.output.is_some() && self.saved_path.is_none())
+    }
+
     /// Recompute `percent` from the counters.
     pub fn refresh_percent(&mut self) {
         self.percent = if self.total == 0 {
@@ -243,6 +249,8 @@ pub struct AppState {
     pub write: WriteState,
     /// The history file could not be read or written.
     pub history_error: bool,
+    /// What happened to a settings file that could not be read, localised.
+    pub settings_notice: Option<String>,
     /// Current settings.
     pub settings: AppSettings,
     /// Application version.
@@ -286,6 +294,7 @@ impl Default for AppState {
             file_job: None,
             write: WriteState::default(),
             history_error: false,
+            settings_notice: None,
             settings: AppSettings::default(),
             version: env!("CARGO_PKG_VERSION").to_string(),
         }
@@ -302,6 +311,9 @@ impl Default for AppState {
 pub enum AppEvent {
     /// The whole state changed; refetch it.
     StateChanged,
+    /// The user wants to quit while a document is running or not saved. The UI
+    /// asks and then calls `quit_app`.
+    QuitRequested,
     /// Translation progress.
     Progress {
         /// Units finished.

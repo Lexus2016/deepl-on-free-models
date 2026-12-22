@@ -74,6 +74,7 @@
     en: {
       "Model on Hugging Face": "Model on Hugging Face",
       "This usually takes a few seconds.": "This usually takes a few seconds.",
+      "The two shortcuts were swapped.": "The two shortcuts were swapped.",
       "Discard": "Discard",
       "Discard the current file?": "Discard the current file?",
       "Discard unsaved changes?": "Discard unsaved changes?",

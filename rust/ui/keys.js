@@ -26,17 +26,21 @@
     PrintScreen: "printscreen",
     ContextMenu: "menu",
     Pause: "pause",
-    Minus: "-",
-    Equal: "=",
-    BracketLeft: "[",
-    BracketRight: "]",
-    Backslash: "\\",
-    Semicolon: ";",
-    Quote: "'",
-    Backquote: "`",
-    Comma: ",",
-    Period: ".",
-    Slash: "/",
+  };
+
+  /* Physical key: its characters on a US layout, plain and with Shift. */
+  const PUNCTUATION = {
+    Minus: "-_",
+    Equal: "=+",
+    BracketLeft: "[{",
+    BracketRight: "]}",
+    Backslash: "\\|",
+    Semicolon: ";:",
+    Quote: "'\"",
+    Backquote: "`~",
+    Comma: ",<",
+    Period: ".>",
+    Slash: "/?",
   };
 
   /**
@@ -53,6 +57,24 @@
     return match ? match[1].toLowerCase() : "";
   }
 
+  /**
+   * Punctuation name of a key press, or "".
+   *
+   * The core stores punctuation by its US position, but Windows binds it to
+   * whatever that virtual key means on the active layout: German "Ö" sits on
+   * the US ";" and would register "Ü". So the key counts only when it types the
+   * US character, or when the layout is not Latin (Cyrillic, Greek), where the
+   * virtual keys follow the US positions.
+   */
+  function punctuationKey(event) {
+    const code = String(event.code || "");
+    if (!Object.prototype.hasOwnProperty.call(PUNCTUATION, code)) return "";
+    const key = String(event.key || "");
+    const usual = key.length === 1 && PUNCTUATION[code].includes(key);
+    const nonLatin = /^\p{L}$/u.test(key) && !/^\p{Script=Latin}$/u.test(key);
+    return usual || nonLatin ? PUNCTUATION[code][0] : "";
+  }
+
   /** Core key name of a key press, or "" when the core cannot register it. */
   function hotkeyKey(event) {
     const letter = latinLetter(event);
@@ -61,7 +83,8 @@
     const digit = /^Digit([0-9])$/.exec(code);
     if (digit) return digit[1];
     if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code.toLowerCase();
-    return Object.prototype.hasOwnProperty.call(NAMED_KEYS, code) ? NAMED_KEYS[code] : "";
+    if (Object.prototype.hasOwnProperty.call(NAMED_KEYS, code)) return NAMED_KEYS[code];
+    return punctuationKey(event);
   }
 
   function comboFromEvent(event) {
@@ -97,7 +120,7 @@
       return letter === "s" ? "swap" : "";
     }
     if (event.key === "Enter") return "run";
-    if (event.key === "," || event.code === "Comma") return "settings";
+    if (event.key === "," || punctuationKey(event) === ",") return "settings";
     return { n: "new", o: "open", s: "save" }[letter] || "";
   }
 

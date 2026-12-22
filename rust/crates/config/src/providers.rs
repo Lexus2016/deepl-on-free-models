@@ -397,7 +397,7 @@ impl BackendConfig {
     }
 
     /// Whether the server runs on this computer.
-    pub fn is_loopback(&self) -> bool {
+    fn is_loopback(&self) -> bool {
         let host = self.host();
         host == "localhost"
             || host.ends_with(".localhost")

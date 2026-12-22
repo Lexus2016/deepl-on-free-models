@@ -369,21 +369,53 @@
             click("settingsBtn");
             click("settingsTab-hotkeys");
             const originalHotkey = $("hotkeyStandard").textContent;
+            const recording = () => called("set_hotkey_recording").map((call) => call.args.active);
             click("hotkeyStandard");
+            await sleep(20);
+            check("the core releases its shortcuts before the recorder listens",
+              recording().join() === "true", recording());
             keydown("Numpad1", "1", ctrlAlt);
             check("a key the core cannot register is refused with a reason",
               !$("hotkeyError").hidden && $("hotkeyStandard").classList.contains("is-capturing"));
             click("hotkeySelection");
+            await sleep(20);
+            check("moving to the other field releases them again",
+              recording().join() === "true,false,true", recording());
             check("starting the other field stops the first recording",
               $("hotkeyStandard").textContent === originalHotkey &&
               !$("hotkeyStandard").classList.contains("is-capturing"));
-            keydown("KeyT", "t", ctrlAlt);
-            check("a combination of the other action is refused",
+            keydown("Semicolon", "ö", ctrlAlt);
+            check("a German letter on a punctuation key is refused with a reason",
               !$("hotkeyError").hidden && $("hotkeySelection").classList.contains("is-capturing"));
             $("settingsSave").focus();
-            check("leaving the field stops the recording",
-              !$("hotkeySelection").classList.contains("is-capturing") && $("hotkeyError").hidden);
+            await sleep(20);
+            check("leaving the field stops the recording and restores the shortcuts",
+              !$("hotkeySelection").classList.contains("is-capturing") && $("hotkeyError").hidden &&
+              recording().pop() === false);
+
+            // `pressGlobal` hands a registered combination to the shell, as Windows does.
+            const selectionBefore = $("hotkeySelection").textContent;
+            click("hotkeySelection");
+            await sleep(20);
+            mock.pressGlobal("KeyT", "t");
+            await sleep(20);
+            check("the combination of the other action swaps the two",
+              settingsDialog.open && $("hotkeySelection").textContent === originalHotkey &&
+              $("hotkeyStandard").textContent === selectionBefore &&
+              $("toastRegion").textContent.includes("The two shortcuts were swapped."));
+            click("resetHotkey");
+            check("Reset swaps back instead of leaving a duplicate",
+              $("hotkeyStandard").textContent === originalHotkey &&
+              $("hotkeySelection").textContent === selectionBefore);
             click("hotkeyStandard");
+            $("settingsSave").focus();
+            await sleep(20);
+            const shown = $("hotkeyStandard").textContent;
+            keydown("KeyJ", "j", ctrlAlt);
+            check("a recording that ended before the core answered stays ended",
+              recording().pop() === false && $("hotkeyStandard").textContent === shown);
+            click("hotkeyStandard");
+            await sleep(20);
             keydown("KeyK", "л", ctrlAlt);
             click("settingsSave");
             await waitFor(() => !settingsDialog.open, 2000, "Settings to save");
@@ -397,8 +429,10 @@
             click("settingsBtn");
             click("settingsTab-hotkeys");
             click("hotkeyStandard");
+            await sleep(20);
             settingsDialog.close();
             await sleep(60);
+            check("closing Settings while recording restores the shortcuts", recording().pop() === false);
             input.focus();
             check("closing Settings while recording gives the keyboard back",
               input.dispatchEvent(new win.KeyboardEvent("keydown",
@@ -491,6 +525,20 @@
             mock.emit({ type: "stateChanged", value: failing });
             check("the Translate tab shows a selection shortcut failure",
               $("statusError").textContent.includes("Selection shortcut is taken"));
+            const damaged = mock.getState();
+            Object.assign(damaged, { sourceText: "", translatedText: "", errorMessage: "The clipboard is empty.",
+              settingsNotice: "Settings were damaged, see settings.json.bak" });
+            input.blur();
+            mock.emit({ type: "stateChanged", value: damaged });
+            check("a message without a source text is not a failed translation",
+              $("errorText").textContent === "The clipboard is empty." && !$("resultError").hidden &&
+              $("errorTitle").hidden && $("retryBtn").hidden);
+            check("a damaged settings file is announced",
+              $("toastRegion").textContent.includes("settings.json.bak"));
+            damaged.errorMessage = null;
+            mock.emit({ type: "stateChanged", value: damaged });
+            check("the settings notice stays in the status bar",
+              $("statusError").textContent.includes("settings.json.bak"));
 
             // Files: nothing is thrown away without a question.
             const job = { path: "C:\\Docs\\a.pdf", name: "a.pdf", kind: "pdf", state: "translating", total: 9, completed: 2 };
@@ -510,6 +558,42 @@
               state: "cancelled", incomplete: true, output: "C:\\Temp\\a_uk.pdf", resultName: "a_uk.pdf" }) });
             check("a partly translated document can still be saved",
               !$("fileResult").hidden && !$("saveFileBtn").disabled && !$("fileWarnings").hidden);
+            // Every way to start a new run asks before the staged result goes.
+            for (const button of ["translateFileBtn", "fileTryAgainBtn"]) {
+              mock.emit({ type: "fileJob", value: Object.assign({}, job, {
+                state: "failed", incomplete: true, output: "C:\\Temp\\a_uk.pdf", resultName: "a_uk.pdf" }) });
+              click(button);
+              await sleep(30);
+              check(button + " asks before it replaces an unsaved result",
+                confirmDialog.open && called("translate_file").length === 0);
+              click("confirmCancel");
+              await sleep(30);
+            }
+            const startupInvoke = mock.invoke;
+            const openFile = "C:\\Docs\\b.docx";
+            mock.invoke = (name, args) => name === "get_startup"
+              ? Promise.resolve({ openFile: openFile }) : startupInvoke(name, args);
+            mock.emit({ type: "startup" });
+            await sleep(40);
+            check("a file from a second launch waits for the answer",
+              confirmDialog.open && called("translate_file").length === 0);
+            click("confirmCancel");
+            await sleep(30);
+            mock.invoke = startupInvoke;
+            mock.emit({ type: "quitRequested" });
+            await sleep(30);
+            check("Quit asks while a result is unsaved", confirmDialog.open && called("quit_app").length === 0);
+            click("confirmCancel");
+            await sleep(30);
+            check("declining keeps the app running", called("quit_app").length === 0);
+            mock.emit({ type: "quitRequested" });
+            await sleep(30);
+            mock.emit({ type: "quitRequested" });
+            await sleep(30);
+            check("a repeated Quit asks again instead of getting stuck", confirmDialog.open);
+            click("confirmOk");
+            await sleep(30);
+            check("agreeing quits once", called("quit_app").length === 1);
             click("removeFileBtn");
             await sleep(30);
             click("confirmOk");

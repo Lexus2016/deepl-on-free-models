@@ -50,6 +50,27 @@ test("keys the core cannot register are reported as unusable", () => {
   }
 });
 
+test("punctuation counts only where Windows binds the same character", () => {
+  const cases = [
+    [";", "Semicolon", ";"], // US
+    [":", "Semicolon", ";"], // US with Shift
+    ["\\", "Backslash", "\\"],
+    ["ж", "Semicolon", ";"], // Ukrainian
+    ["λ", "Quote", "'"], // Greek letter
+    ["ö", "Semicolon", ""], // German: would register "Ü"
+    ["Ö", "Semicolon", ""],
+    ["-", "Slash", ""], // German "-"
+    ["ù", "Quote", ""], // French
+    ["Dead", "Equal", ""],
+    ["#", "Backslash", ""],
+  ];
+  for (const [key, code, expected] of cases) {
+    assert.equal(comboFromEvent(press(key, code, ctrlAlt)).key, expected, key + " on " + code);
+  }
+  // Dvorak has "w" on the US comma key: Ctrl+W must not open Settings.
+  assert.equal(appShortcut(press("w", "Comma", ctrl)), "");
+});
+
 test("a shortcut needs Ctrl or Alt, like KeyCombo::is_valid", () => {
   const valid = (modifiers) => comboIsValid(comboFromEvent(press("k", "KeyK", modifiers)));
   assert.equal(valid({ ctrl: true }), true);

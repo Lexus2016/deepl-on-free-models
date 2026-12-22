@@ -339,8 +339,9 @@ impl Default for AppSettings { /* documented defaults, see Python */ }
 impl AppSettings {
     pub fn load() -> Self;                       // tolerant of missing/corrupt file
     pub fn load_from(path: &Path) -> Self;
-    pub fn save(&self);                          // atomic, never panics
-    pub fn save_to(&self, path: &Path);
+    pub fn recover_from(path: &Path) -> Option<Self>;  // the file could not be read at load, but can now: ask before every write
+    pub fn save(&self) -> Option<PathBuf>;       // atomic, never panics; Some = copy kept of an unreadable file
+    pub fn save_to(&self, path: &Path) -> Option<PathBuf>;
     pub fn snapshot(&self) -> BackendConfig;
     pub fn fallback_config(&self) -> Option<BackendConfig>;   // None when equal endpoint
     pub fn fallback_probe_config(&self) -> BackendConfig;
@@ -384,6 +385,10 @@ pub struct TranslationOutput {
     pub used_fallback: bool,
     /// The job stopped early: `text` is the finished part plus the source tail.
     pub interrupted_by: Option<TranslationError>,
+    /// Only the finished part, from the same provider as `used_fallback` says.
+    pub finished: String,
+    /// Nothing to translate (numbers, addresses, code): no proof of a working provider.
+    pub unchanged: bool,
 }
 
 pub type ProgressFn = Arc<dyn Fn(usize, usize) + Send + Sync>;
@@ -404,6 +409,7 @@ pub struct TranslateRequest<'a> {
     pub cancel: Option<CancelFlag>,
     pub on_progress: Option<ProgressFn>,
     pub on_partial: Option<PartialFn>,
+    pub fallback_shown: Option<Arc<AtomicBool>>,  // whose text `on_partial` got
 }
 
 pub struct Translator { /* reqwest::Client, timeout */ }
@@ -561,7 +567,7 @@ pub mod pasteboard {
 
 pub mod selection {
     pub fn is_supported() -> bool;
-    pub fn capture(timeout: std::time::Duration) -> Option<String>;
+    pub fn capture(timeout: std::time::Duration, shortcut: &KeyCombo) -> Option<String>;
 }
 
 pub mod hotkeys {
@@ -574,6 +580,12 @@ pub mod hotkeys {
         pub fn unregister(&mut self, action: &str);
         pub fn unregister_all(&mut self);
         pub fn poll(&mut self) -> Vec<String>;       // actions pressed since the last call
+    }
+    /// Sent to the thread that owns the manager (`run_hotkey_loop`). A recording
+    /// releases both shortcuts and ends by itself after 60 s.
+    pub enum HotkeyRequest {
+        Install(HotkeyChange),
+        Record { active: bool, reply: Option<Sender<()>> },
     }
 }
 
@@ -592,8 +604,8 @@ pub mod speech {
 
 Everything must **compile on Linux**; unsupported features return `false`/`None`
 and log. Clipboard: `arboard` (html support included). Hotkeys: `global-hotkey`.
-Selection capture: Windows = UI Automation, else `Ctrl+C` once every key of the
-shortcut is up, watching the clipboard sequence number; macOS = `Cmd+C` via `osascript` or CGEvent;
+Selection capture: Windows = UI Automation, else `Ctrl+C` once the modifiers and
+the key of the shortcut are up, watching the clipboard sequence number; macOS = `Cmd+C` via `osascript` or CGEvent;
 Linux = unsupported.
 
 ## 9. `ofm-app`
@@ -638,6 +650,8 @@ pub struct AppState {           // plain snapshot handed to the UI as JSON
     pub login_item_status: String,
     /// Why the login item could not be changed, localised.
     pub login_item_error: Option<String>,
+    /// Where a settings file that could not be read is kept, localised.
+    pub settings_notice: Option<String>,
     pub settings: AppSettings,
     pub version: String,
 }
@@ -665,6 +679,7 @@ pub struct FileJob {
 /// `get_state` to resynchronise; this keeps the contract tolerant to additions.
 pub enum AppEvent {   // every variant is mirrored to the frontend as JSON
     StateChanged,                     // coarse: re-send the whole state
+    QuitRequested,                    // a document would be lost: ask, then call `quit_app`
     Progress { completed: usize, total: usize },
     Translating(bool),
     TranslatedText(String),
@@ -730,7 +745,9 @@ impl AppController {
     // settings / language
     pub fn set_interface_language(&self, language: AppLanguage);
     pub fn save_settings(&self, settings: AppSettings) -> Result<(), String>;   // Err: a shortcut was refused, nothing saved
-    pub fn save_settings_json(&self, value: &serde_json::Value) -> Result<(), String>;  // tolerant: bad fields keep their old value
+    pub fn save_settings_json(&self, value: &serde_json::Value) -> Result<(), String>;  // Err also for a malformed payload
+    pub fn connect_hotkeys(&self, requests: Sender<HotkeyRequest>);
+    pub fn set_hotkey_recording(&self, active: bool);
     pub fn set_tab(&self, tab: &str);   // "translate" | "files" | "write" | "history"
 
     // files
@@ -771,6 +788,15 @@ do not repeat them):
   return `serde_json::Value`. Every command name used by `ui/app.js` must exist.
 - Events: emit `app://event` with the serialised `AppEvent`; the frontend
   subscribes with `window.__TAURI__.event.listen`.
+- `get_startup` returns `{ catalog, writeText, tab, openFile }`. `openFile` is set
+  only by a second launch with `--open-file`/`--translate-file`: the window asks
+  before it replaces a running job or an unsaved result.
+- `set_hotkey_recording(active)`: `true` releases both global shortcuts while a
+  field records; they come back on `false`, on save, when the window loses the
+  focus, is hidden or closed, and after 60 s.
+- Quit from the tray and closing without a tray icon emit `quitRequested` when a
+  document is running or not saved. `quit_app()` quits without asking, and so
+  does a second quit within 10 s.
 - Plugins: `tauri-plugin-dialog` (file open/save), `tauri-plugin-single-instance`,
   `tauri-plugin-opener`. Tray + global shortcuts are handled by `ofm-platform`.
 - When `ofm-desktop` cannot build (no WebView libraries), that is expected; keep

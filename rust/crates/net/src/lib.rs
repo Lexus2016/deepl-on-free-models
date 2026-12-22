@@ -46,6 +46,7 @@
 //!         cancel: None,
 //!         on_progress: None,
 //!         on_partial: None,
+//!         fallback_shown: None,
 //!     })
 //!     .await?;
 //! assert_eq!(output.text, "Hello, world.");

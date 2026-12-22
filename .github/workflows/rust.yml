@@ -42,6 +42,10 @@ jobs:
           cargo fmt --all --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+      - name: Desktop shell tests
+        if: runner.os == 'Windows'
+        working-directory: rust
+        run: cargo test --locked -p ofm-desktop
       - name: Check localization and the desktop bridge
         if: runner.os == 'Linux'
         run: |

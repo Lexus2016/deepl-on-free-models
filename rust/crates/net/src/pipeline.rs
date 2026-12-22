@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use fancy_regex::Regex;
 
 use ofm_i18n::Language;
-use ofm_text::{uses_cjk_script, OutputSanitizer, TextChunk, TextChunker, TokenRestorer, Verdict};
+use ofm_text::{OutputSanitizer, TextChunk, TextChunker, TokenRestorer, Verdict};
 
 const INLINE_CODE: &str = r"(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)";
 const MARKDOWN_LINK: &str = r"\[([^\]]+)\]\(([^)\s]+)\)";
@@ -372,35 +372,45 @@ pub(crate) enum Candidate {
 }
 
 impl Candidate {
-    /// The text of a usable answer; for callers that make a single attempt.
-    pub(crate) fn usable(self) -> Option<String> {
+    /// The text of a good translation.
+    pub(crate) fn accepted(&self) -> Option<&str> {
         match self {
-            Self::Accept(text) | Self::Suspicious(text) => Some(text),
-            Self::Reject => None,
+            Self::Accept(text) => Some(text),
+            Self::Suspicious(_) | Self::Reject => None,
         }
     }
 }
 
 /// Chooses between the answers of several attempts.
 ///
-/// An odd answer gets one more attempt. If that is not a clean one, the model
-/// insists and the first odd answer is the translation.
+/// An odd answer gets one more chance with another wording. When the model
+/// insists, or nothing better comes, the first odd answer is the translation.
 #[derive(Default)]
 pub(crate) struct CandidateSelector {
     suspect: Option<String>,
 }
 
 impl CandidateSelector {
+    /// Start with the odd answer to an earlier request, if there was one.
+    pub(crate) fn after(suspect: Option<&str>) -> Self {
+        Self {
+            suspect: suspect.map(str::to_string),
+        }
+    }
+
     /// Judge the next answer; `Some` ends the attempts.
     pub(crate) fn offer(&mut self, candidate: Candidate) -> Option<String> {
-        if let Candidate::Accept(text) = candidate {
-            return Some(text);
+        match candidate {
+            Candidate::Accept(text) => Some(text),
+            Candidate::Reject => None,
+            Candidate::Suspicious(text) => {
+                if self.suspect.is_some() {
+                    return self.suspect.take();
+                }
+                self.suspect = Some(text);
+                None
+            }
         }
-        if self.suspect.is_some() {
-            return self.suspect.take();
-        }
-        self.suspect = candidate.usable();
-        None
     }
 
     /// The odd answer left over when the attempts ran out.
@@ -465,7 +475,7 @@ pub(crate) fn plan_blocks(chunks: &[TextChunk], table_chunks: &[usize]) -> Vec<B
         !chunk.is_code
             && chunk.prefix.is_empty()
             && table_chunks.binary_search(&index).is_err()
-            && chunk.text.chars().any(is_letter)
+            && !TokenRestorer::contains_only_protected_text(&chunk.text)
             && chunk.text.chars().count() <= PLAIN_LINE_CHARS
             && !chunk.text.trim_start().starts_with(['•', '–', '—', '|'])
             && !contains_markdown(&chunk.text)
@@ -520,75 +530,132 @@ fn ends_sentence(text: &str) -> bool {
         .is_none_or(|last| ".!?…:;。！？".contains(last))
 }
 
+/// A field such as `name: John` or `path = /tmp`.
+fn is_field(text: &str) -> bool {
+    static FIELD: OnceLock<Option<Regex>> = OnceLock::new();
+    FIELD
+        .get_or_init(|| Regex::new(r"^[\p{L}\d .-]{1,30}[:=]\s").ok())
+        .as_ref()
+        .is_some_and(|pattern| pattern.is_match(text).unwrap_or(false))
+}
+
 /// Whether adjacent lines are one paragraph broken at a fixed width.
 ///
-/// Mail and PDF text is broken in the middle of sentences; a list of titles is
-/// not. Only the first may be joined into one paragraph.
+/// Mail and PDF text is broken in the middle of sentences at an even width; a
+/// list of short items or fields is not. Only the first may be joined.
 fn is_hard_wrapped(lines: &[TextChunk]) -> bool {
+    let widths = |lines: &[TextChunk]| -> Vec<usize> {
+        lines.iter().map(|line| line.text.chars().count()).collect()
+    };
+    let Some((_, full_lines)) = lines.split_last() else {
+        return false;
+    };
+    let widths = widths(full_lines);
+    let (Some(shortest), Some(longest)) = (widths.iter().min(), widths.iter().max()) else {
+        return false;
+    };
+    if *shortest < 40
+        || shortest * 10 < longest * 6
+        || lines.iter().filter(|line| is_field(&line.text)).count() > 1
+    {
+        return false;
+    }
     let mut continued = 0;
-    for pair in lines.windows(2) {
-        let (line, next) = (pair[0].text.as_str(), pair[1].text.as_str());
-        let length = line.chars().count();
-        if ends_sentence(line) {
-            if length < 40 {
-                return false;
-            }
-        } else if next.trim_start().starts_with(char::is_lowercase) {
+    for (pair, width) in lines.windows(2).zip(&widths) {
+        if ends_sentence(&pair[0].text) {
+            continue;
+        }
+        if pair[1].text.starts_with(char::is_lowercase) {
             continued += 1;
-        } else if length < 50 {
+        } else if *width < 50 {
             return false;
         }
     }
     continued > 0 && continued * 2 >= lines.len() - 1
 }
 
+/// A character of a script that is written without spaces.
+fn stands_alone(character: char) -> bool {
+    matches!(character as u32, 0x2E80..=0x9FFF | 0x0E00..=0x0E7F | 0xFF00..=0xFFEF)
+}
+
 /// Break `text` into as many lines as the source had, in the same proportions.
 ///
-/// `None` when there are fewer words than lines.
-pub(crate) fn rewrap(text: &str, source: &[TextChunk], target: &Language) -> Option<Vec<String>> {
-    // CJK text has no spaces and may break between any two characters.
-    let spaced = !uses_cjk_script(target.code);
-    let words: Vec<String> = if spaced {
-        text.split_whitespace().map(str::to_string).collect()
-    } else {
-        text.chars().map(String::from).collect()
-    };
-    if words.len() < source.len() {
+/// Lines break at spaces or between characters of a script without spaces,
+/// never inside a word or an address. `None` when there are too few places.
+pub(crate) fn rewrap(text: &str, source: &[TextChunk]) -> Option<Vec<String>> {
+    struct Piece {
+        text: String,
+        after_space: bool,
+    }
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut after_space = false;
+    let mut in_word = false;
+    for character in text.chars() {
+        if character.is_whitespace() {
+            after_space = true;
+            in_word = false;
+            continue;
+        }
+        let alone = stands_alone(character);
+        // Closing punctuation and Thai vowel signs stay with what they follow.
+        let clings = !after_space
+            && ("、。，．！？；：」』）》】〉〕］｝ーっゃゅょッャュョ…".contains(character)
+                || matches!(character as u32, 0x0E30..=0x0E3A | 0x0E45..=0x0E4E));
+        match pieces.last_mut() {
+            Some(last) if clings || (in_word && !alone) => last.text.push(character),
+            _ => pieces.push(Piece {
+                text: character.to_string(),
+                after_space,
+            }),
+        }
+        after_space = false;
+        in_word = !alone;
+    }
+    if pieces.len() < source.len() {
         return None;
     }
+
+    let length = |piece: &Piece| piece.text.chars().count();
+    let total: usize = pieces.iter().map(length).sum();
     let widths: Vec<usize> = source
         .iter()
         .map(|line| line.text.chars().count())
         .collect();
-    let total_width: usize = widths.iter().sum();
-    let separator = usize::from(spaced);
-    let total: usize = words.iter().map(|w| w.chars().count() + separator).sum();
-
+    let total_width = widths.iter().sum::<usize>().max(1);
     let mut lines = Vec::with_capacity(source.len());
-    let mut next = 0;
-    let mut position = 0;
-    let mut width = 0;
+    let (mut next, mut used, mut width) = (0, 0, 0);
     for (index, line_width) in widths.iter().enumerate() {
         width += line_width;
-        let left = source.len() - index - 1;
-        let goal = total * width / total_width.max(1);
-        let start = next;
-        while next < words.len() - left {
-            let length = words[next].chars().count() + separator;
-            // Take a word when more than half of it fits before the break.
-            if next > start && left > 0 && position + length / 2 > goal {
-                break;
+        let reserved = source.len() - index - 1;
+        let mut line = String::new();
+        // Take a piece when at least half of it fits before the break.
+        while next < pieces.len() - reserved
+            && (line.is_empty()
+                || reserved == 0
+                || (2 * used + length(&pieces[next])) * total_width <= 2 * total * width)
+        {
+            let piece = &pieces[next];
+            if piece.after_space && !line.is_empty() {
+                line.push(' ');
             }
-            position += length;
+            line.push_str(&piece.text);
+            used += length(piece);
             next += 1;
         }
-        lines.push(words[start..next].join(if spaced { " " } else { "" }));
+        lines.push(line);
     }
     Some(lines)
 }
 
-/// Validate a whole-text reply before the legacy path is allowed to retry by block.
-pub(crate) fn validated_whole(raw: &str, source: &str, target: &Language) -> Option<String> {
+/// Match a reply of several lines with its source and judge every line.
+///
+/// `None` when the lines, the code or the Markdown structure do not match.
+pub(crate) fn validated_lines(
+    raw: &str,
+    source: &str,
+    target: &Language,
+) -> Option<Vec<Candidate>> {
     if raw.contains('\u{FFFD}') {
         return None;
     }
@@ -613,7 +680,11 @@ pub(crate) fn validated_whole(raw: &str, source: &str, target: &Language) -> Opt
             {
                 return None;
             }
-            translated.push(original.to_owned());
+            translated.push(Candidate::Accept(original.to_owned()));
+            continue;
+        }
+        if TokenRestorer::contains_only_protected_text(original) {
+            translated.push(Candidate::Accept(original.to_owned()));
             continue;
         }
         let restored = TokenRestorer::restore(original, line)?;
@@ -650,16 +721,17 @@ pub(crate) fn validated_whole(raw: &str, source: &str, target: &Language) -> Opt
         }
         let original_prose = links.replace_all(&original_prose, "$1");
         let translated_prose = links.replace_all(&translated_prose, "$1");
-        if validated(&translated_prose, &original_prose, target, false)
-            .usable()
-            .as_deref()
-            != Some(trim_python(&translated_prose))
-        {
-            return None;
-        }
-        translated.push(restored);
+        let text = TokenRestorer::preserve_trailing_punctuation(original, &restored);
+        let prose = trim_python(&translated_prose);
+        translated.push(
+            match validated(&translated_prose, &original_prose, target, false) {
+                Candidate::Accept(clean) if clean == prose => Candidate::Accept(text),
+                Candidate::Suspicious(clean) if clean == prose => Candidate::Suspicious(text),
+                _ => Candidate::Reject,
+            },
+        );
     }
-    reply_lines.next().is_none().then(|| translated.join("\n"))
+    reply_lines.next().is_none().then_some(translated)
 }
 
 #[cfg(test)]
@@ -797,6 +869,8 @@ mod tests {
         let mut selector = CandidateSelector::default();
         assert_eq!(selector.offer(Candidate::Reject), None);
         assert_eq!(selector.offer(odd("first")), None);
+        // Another wording may fail completely; that says nothing.
+        assert_eq!(selector.offer(Candidate::Reject), None);
         assert_eq!(selector.offer(odd("second")).as_deref(), Some("first"));
 
         let mut selector = CandidateSelector::default();
@@ -874,7 +948,7 @@ mod tests {
         );
         let text = "Комітет вирішив у вівторок, що нова бібліотека відкриється \
                     навесні, хоча остаточної дати ще немає.";
-        let lines = rewrap(text, &source, language("uk")).expect("lines");
+        let lines = rewrap(text, &source).expect("lines");
         assert_eq!(lines.len(), 3);
         assert_eq!(lines.join(" "), text);
         let widths: Vec<usize> = lines.iter().map(|line| line.chars().count()).collect();
@@ -883,14 +957,51 @@ mod tests {
             "{widths:?}"
         );
 
-        assert!(rewrap("Two words", &source, language("uk")).is_none());
-        let chinese = rewrap(
-            "委员会周二决定新图书馆将于春季开放",
-            &source,
-            language("zh"),
-        )
-        .expect("lines");
+        assert!(rewrap("Two words", &source).is_none());
+        let chinese = rewrap("委员会周二决定新图书馆将于春季开放", &source).expect("lines");
         assert_eq!(chinese.len(), 3);
         assert_eq!(chinese.concat(), "委员会周二决定新图书馆将于春季开放");
+    }
+
+    /// `StabilityTests.testRewrappingNeverCutsAWordOrAnAddress`.
+    #[test]
+    fn rewrapping_never_cuts_a_word_or_an_address() {
+        let (source, _) = translation_chunks(
+            "This is a long line of the source text here\n\
+             and another line of it that goes on\nand the last",
+        );
+        for text in [
+            "在新机器上安装工具之前，请先打开 https://example.com/docs/start ，然后使用 GitHub Actions 操作。",
+            "これは https://example.com/docs/start についての長い文章です。最後まで読んでください。",
+            "กรุณาเปิดหน้าเว็บ https://example.com/docs/start ก่อนติดตั้งเครื่องมือบนเครื่องใหม่",
+            "Visual Studio Code",
+        ] {
+            let lines = rewrap(text, &source).expect("lines");
+            assert_eq!(lines.len(), 3);
+            assert!(lines.iter().all(|line| !line.is_empty()), "{lines:?}");
+            let letters = |text: &str| text.split_whitespace().collect::<String>();
+            assert_eq!(letters(&lines.concat()), letters(text));
+            for word in text.split(' ').filter(|word| word.is_ascii()) {
+                assert!(lines.iter().any(|line| line.contains(word)), "{word}: {lines:?}");
+            }
+            for line in &lines {
+                assert!(!line.starts_with(['。', '\u{0E34}', '\u{0E48}']), "{lines:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_even_long_lines_are_one_paragraph() {
+        for text in [
+            // Even, but far too short for a wrapped paragraph.
+            "ground black pepper\nextra virgin olive oil\nfresh coriander",
+            // The shortest full line is far below the longest one.
+            "a line of about forty characters is here\n\
+             and another line that is much longer than the first one, by more than a half\nend",
+            "name: the long name of a person who works\n\
+             city: the long name of a city by the sea\njob: none",
+        ] {
+            assert!(blocks(text).iter().all(|block| !block.wrapped), "{text}");
+        }
     }
 }

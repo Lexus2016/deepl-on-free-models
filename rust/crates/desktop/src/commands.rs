@@ -476,3 +476,17 @@ pub fn get_diagnostics(app: tauri::AppHandle, state: State<'_, Shared>) -> Resul
     data["version"] = json!(app.package_info().version.to_string());
     Ok(data)
 }
+
+/// Release the global shortcuts while a settings field records a new one.
+#[tauri::command]
+pub async fn set_hotkey_recording(state: State<'_, Shared>, active: bool) -> Result<(), String> {
+    controller(&state).set_hotkey_recording(active);
+    Ok(())
+}
+
+/// Quit without asking: the user has answered the `quitRequested` event.
+#[tauri::command]
+pub fn quit_app(app: tauri::AppHandle) -> Result<(), String> {
+    updates::quit(&app);
+    Ok(())
+}

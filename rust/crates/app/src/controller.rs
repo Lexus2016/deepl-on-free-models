@@ -17,6 +17,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,7 @@ use ofm_config::{AppSettings, CatalogEntry, KeyCombo, ModelCatalog, Provider};
 use ofm_docs::{DocumentKind, DocumentTranslator};
 use ofm_i18n::{t, t_in, tf, AppLanguage, Language, LanguageTable};
 use ofm_net::{CancelFlag, Translator};
+use ofm_platform::hotkeys::{HotkeyChange, HotkeyRequest};
 use ofm_platform::speech::Speaker;
 use ofm_platform::startup::{StartupLocation, StartupStatus};
 use ofm_store::{HistoryEntry, HistoryStore, SecretStore};
@@ -50,10 +52,6 @@ const HOTKEY_ANSWER: Duration = Duration::from_secs(3);
 /// A capture older than this belongs to a press the user has given up on.
 const STALE_CAPTURE: Duration = Duration::from_secs(8);
 
-/// Installs a new pair of shortcuts, or says why it cannot.
-type HotkeyInstaller =
-    Box<dyn Fn(&KeyCombo, &KeyCombo) -> Result<(), String> + Send + Sync + 'static>;
-
 /// The clipboard and the selection of other programs.
 ///
 /// Injected so that a test never reads or replaces the user's clipboard.
@@ -62,8 +60,9 @@ trait Desktop: Send + Sync {
     fn clipboard(&self) -> Option<String>;
     /// Replace the clipboard; `false` when it could not be written.
     fn copy(&self, text: &str, html: Option<&str>) -> bool;
-    /// Text selected in the foreground program.
-    fn selection(&self) -> Option<String>;
+    /// Text selected in the foreground program, after the keys of `shortcut`
+    /// are up.
+    fn selection(&self, shortcut: &KeyCombo) -> Option<String>;
 }
 
 /// The real desktop.
@@ -80,9 +79,17 @@ impl Desktop for SystemDesktop {
         ofm_platform::pasteboard::set_clipboard_text(text, html, None).is_ok()
     }
 
-    fn selection(&self) -> Option<String> {
-        ofm_platform::selection::capture(Duration::from_millis(900))
+    fn selection(&self, shortcut: &KeyCombo) -> Option<String> {
+        ofm_platform::selection::capture(Duration::from_millis(900), shortcut)
     }
+}
+
+/// The part of a translation that is on its way to the pane.
+#[derive(Default)]
+struct Streamed {
+    text: String,
+    /// The text comes from the fallback provider.
+    by_fallback: bool,
 }
 
 /// Everything the controller owns. Cloned as an `Arc` into every job.
@@ -96,8 +103,10 @@ struct Inner {
     events: tokio::sync::broadcast::Sender<AppEvent>,
     speaker: Mutex<Speaker>,
     desktop: Box<dyn Desktop>,
-    /// Set by the shell that owns the global shortcuts.
-    hotkeys: OnceLock<HotkeyInstaller>,
+    /// The thread that owns the global shortcuts, set by the shell.
+    hotkeys: OnceLock<Sender<HotkeyRequest>>,
+    /// The shortcuts are released while the user records a new one.
+    hotkeys_released: AtomicBool,
 
     // translate tab
     cancel: Mutex<Option<CancelFlag>>,
@@ -111,9 +120,11 @@ struct Inner {
     /// Everything the running job has translated. The pane is repainted less
     /// often, so this is what a stopped or failed job leaves behind. Written
     /// only while `cancel` is held.
-    streamed: Mutex<String>,
+    streamed: Mutex<Streamed>,
     debounce: AtomicU64,
     cache: Mutex<Option<CacheKey>>,
+    /// The text whose finished translation is in the pane.
+    result_source: Mutex<Option<String>>,
 
     // files tab
     file_cancel: Mutex<Option<CancelFlag>>,
@@ -237,12 +248,14 @@ impl AppController {
                 speaker: Mutex::new(Speaker::new()),
                 desktop,
                 hotkeys: OnceLock::new(),
+                hotkeys_released: AtomicBool::new(false),
                 cancel: Mutex::new(None),
                 translate_lock: Mutex::new(()),
                 generation: AtomicU64::new(0),
-                streamed: Mutex::new(String::new()),
+                streamed: Mutex::default(),
                 debounce: AtomicU64::new(0),
                 cache: Mutex::new(None),
+                result_source: Mutex::new(None),
                 file_cancel: Mutex::new(None),
                 file_generation: AtomicU64::new(0),
                 file_staging: Mutex::new(None),
@@ -278,27 +291,89 @@ impl AppController {
     ///
     /// `AppState::settings` is a snapshot, so every write must update both or the
     /// dialog would show stale values after a chip click.
-    fn update_settings(&self, mutate: impl FnOnce(&mut AppSettings)) {
-        let snapshot = {
+    fn update_settings(&self, mutate: impl FnOnce(&mut AppSettings)) -> AppSettings {
+        let (snapshot, recovered, backup) = {
             let mut guard = self
                 .inner
                 .settings
                 .write()
                 .unwrap_or_else(|poison| poison.into_inner());
+            let recovered = self.load_unread(&mut guard).is_some();
             mutate(&mut guard);
-            self.persist(&guard);
-            guard.clone()
+            let backup = self.persist(&guard);
+            (guard.clone(), recovered, backup)
         };
-        let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
-        state.settings = snapshot;
+        if recovered {
+            self.show_settings(&snapshot);
+        } else {
+            let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
+            state.settings = snapshot.clone();
+        }
+        self.report_backup(backup);
+        snapshot
+    }
+
+    /// Put the user's settings in place of the defaults that stand in for a file
+    /// which could not be read at launch. Returns the defaults when it did.
+    ///
+    /// Every write asks this first, or it would replace the file with defaults.
+    fn load_unread(&self, settings: &mut AppSettings) -> Option<AppSettings> {
+        let path = self.settings_path();
+        let mut loaded = AppSettings::recover_from(&path)?;
+        log::info!("the settings can be read now: {}", path.display());
+        let secrets = &self.inner.secrets;
+        loaded.api_key = secrets.read(&loaded.provider.key_account());
+        loaded.fallback_api_key = secrets.read(&loaded.fallback_provider.key_account());
+        Some(std::mem::replace(settings, loaded))
+    }
+
+    /// Show settings that replace all of the current ones.
+    fn show_settings(&self, settings: &AppSettings) {
+        ofm_i18n::set_language(settings.interface_language);
+        {
+            let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
+            state.settings = settings.clone();
+            state.result_view = settings.result_view.clone();
+            state.style = settings.last_style.clone();
+            state.tone = settings.last_tone.clone();
+            state.source_language = settings.last_source_code.clone();
+            state.target_language = settings.last_target_code.clone();
+        }
+        self.emit(AppEvent::Settings {
+            value: Box::new(settings.clone()),
+        });
+        self.emit(AppEvent::InterfaceLanguage {
+            value: settings.interface_language.code().to_string(),
+        });
+    }
+
+    /// Tell the user where a settings file that could not be read is kept.
+    fn report_backup(&self, backup: Option<PathBuf>) {
+        let Some(backup) = backup else {
+            return;
+        };
+        let notice = ofm_i18n::tf(
+            "The settings file could not be read. A copy was kept: %@",
+            &[&backup.display()],
+        );
+        {
+            let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
+            state.settings_notice = Some(notice);
+        }
+        self.emit(AppEvent::StateChanged);
+    }
+
+    fn settings_path(&self) -> PathBuf {
+        self.inner
+            .settings_path
+            .clone()
+            .unwrap_or_else(AppSettings::default_path)
     }
 
     /// Write the settings to the profile this controller was opened with.
-    fn persist(&self, settings: &AppSettings) {
-        match &self.inner.settings_path {
-            Some(path) => settings.save_to(path),
-            None => settings.save(),
-        }
+    /// Returns the copy made of a file that could not be read.
+    fn persist(&self, settings: &AppSettings) -> Option<PathBuf> {
+        settings.save_to(&self.settings_path())
     }
 
     fn emit(&self, event: AppEvent) {
@@ -532,8 +607,9 @@ impl AppController {
 
     /// Swap the two languages and the two panes, then translate again.
     ///
-    /// A translation that is still running or was cut short does not contain the
-    /// whole text, so then only the languages change places.
+    /// The texts change places only when the pane holds the finished translation
+    /// of the current source. Half a translation, or one of a text that was
+    /// edited since, must not replace what the user wrote.
     pub fn swap_languages(&self) {
         let (source, target) = {
             let state = self.state_guard();
@@ -552,12 +628,20 @@ impl AppController {
             return;
         }
 
+        let translated_source = self
+            .inner
+            .result_source
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
         {
             let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
             state.source_language = target.clone();
             state.target_language = resolved_source.clone();
             state.detected_language = None;
-            let finished = !state.is_translating && !state.incomplete;
+            let finished = !state.is_translating
+                && !state.incomplete
+                && translated_source.as_deref() == Some(state.source_text.as_str());
             if finished && !state.translated_text.trim().is_empty() {
                 let state = &mut *state;
                 std::mem::swap(&mut state.source_text, &mut state.translated_text);
@@ -827,8 +911,13 @@ impl AppController {
                 return;
             }
             state.is_translating = false;
-            state.translated_text = if keep_text { streamed } else { String::new() };
+            state.translated_text = if keep_text {
+                streamed.text
+            } else {
+                String::new()
+            };
             state.incomplete = !state.translated_text.trim().is_empty();
+            state.using_fallback = state.incomplete && streamed.by_fallback;
             state.completed = 0;
             state.total = 0;
             state.translated_text.clone()
@@ -919,7 +1008,8 @@ impl AppController {
             return;
         }
         let started = Instant::now();
-        let captured = self.inner.desktop.selection();
+        let shortcut = self.settings().selection_hot_key.clone();
+        let captured = self.inner.desktop.selection(&shortcut);
         if started.elapsed() >= STALE_CAPTURE {
             // The shortcuts were given back long ago; do not replace what the
             // user has been doing since.
@@ -1190,26 +1280,15 @@ impl AppController {
 
     /// Apply a catalogue entry: provider, base URL and model.
     pub fn apply_catalog_entry(&self, entry: &CatalogEntry) {
-        {
-            let mut settings = self
-                .inner
-                .settings
-                .write()
-                .unwrap_or_else(|p| p.into_inner());
+        let snapshot = self.update_settings(|settings| {
             settings.apply_catalog_entry(entry);
             // `apply_provider` clears the session key; the settings dialog and
             // the next request need the key of the provider now selected.
             settings.api_key = self.inner.secrets.read(&settings.provider.key_account());
-            self.persist(&settings);
-            let snapshot = settings.clone();
-            drop(settings);
-            let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
-            state.settings = snapshot.clone();
-            drop(state);
-            self.emit(AppEvent::Settings {
-                value: Box::new(snapshot),
-            });
-        }
+        });
+        self.emit(AppEvent::Settings {
+            value: Box::new(snapshot),
+        });
         self.connect_and_load_models();
     }
 
@@ -1223,24 +1302,13 @@ impl AppController {
             self.apply_catalog_entry(entry);
             return;
         }
-        let snapshot = {
-            let mut settings = self
-                .inner
-                .settings
-                .write()
-                .unwrap_or_else(|poison| poison.into_inner());
+        let snapshot = self.update_settings(|settings| {
             // Remember the model per provider so switching providers does not
             // lose it (the catalogue path does this through `apply_provider`).
             let key = format!("model.{}", settings.provider.value());
             settings.remembered.insert(key, model_id.to_string());
             settings.model = model_id.to_string();
-            self.persist(&settings);
-            settings.clone()
-        };
-        {
-            let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
-            state.settings = snapshot.clone();
-        }
+        });
         self.emit(AppEvent::Settings {
             value: Box::new(snapshot),
         });
@@ -1275,13 +1343,8 @@ impl AppController {
 
     /// Paths and storage backends, for the About section.
     pub fn diagnostics_json(&self) -> Value {
-        let settings_path = self
-            .inner
-            .settings_path
-            .clone()
-            .unwrap_or_else(AppSettings::default_path);
         json!({
-            "settingsPath": settings_path.to_string_lossy(),
+            "settingsPath": self.settings_path().to_string_lossy(),
             "historyPath": self.inner.history.path().to_string_lossy(),
             "secretBackend": self.inner.secrets.backend_name(),
             "version": env!("CARGO_PKG_VERSION"),
@@ -1307,6 +1370,10 @@ impl AppController {
     /// A localised message when a changed shortcut cannot be used. Nothing is
     /// saved then, and the previous shortcuts keep working.
     pub fn save_settings(&self, mut settings: AppSettings) -> Result<(), String> {
+        if let Some(defaults) = self.recover_settings() {
+            // The caller edited the defaults: apply only what it changed.
+            settings = changes_applied(&defaults, &settings, &self.settings())?;
+        }
         let current = self.settings().clone();
         self.install_hotkeys(&current, &settings)?;
         let provider_changed = settings.provider != current.provider;
@@ -1413,9 +1480,7 @@ impl AppController {
             );
         }
 
-        let language = settings.interface_language;
-        self.persist(&settings);
-        ofm_i18n::set_language(language);
+        let backup = self.persist(&settings);
         {
             let mut guard = self
                 .inner
@@ -1424,23 +1489,25 @@ impl AppController {
                 .unwrap_or_else(|p| p.into_inner());
             *guard = settings.clone();
         }
-        {
-            let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
-            state.settings = settings.clone();
-            state.result_view = settings.result_view.clone();
-            state.style = settings.last_style.clone();
-            state.tone = settings.last_tone.clone();
-            state.source_language = settings.last_source_code.clone();
-            state.target_language = settings.last_target_code.clone();
-        }
-        self.emit(AppEvent::Settings {
-            value: Box::new(settings),
-        });
-        self.emit(AppEvent::InterfaceLanguage {
-            value: language.code().to_string(),
-        });
+        self.show_settings(&settings);
+        self.report_backup(backup);
+        self.set_hotkey_recording(false);
         self.check_connection();
         Ok(())
+    }
+
+    /// [`Self::load_unread`] outside of a write.
+    fn recover_settings(&self) -> Option<AppSettings> {
+        let (defaults, loaded) = {
+            let mut guard = self
+                .inner
+                .settings
+                .write()
+                .unwrap_or_else(|p| p.into_inner());
+            (self.load_unread(&mut guard)?, guard.clone())
+        };
+        self.show_settings(&loaded);
+        Some(defaults)
     }
 
     /// Check a changed pair of shortcuts and hand it to the shell.
@@ -1465,82 +1532,73 @@ impl AppController {
                 });
             }
         }
-        match self.inner.hotkeys.get() {
-            Some(install) => install(&next.hot_key, &next.selection_hot_key),
-            None => Ok(()),
-        }
+        let Some(requests) = self.inner.hotkeys.get() else {
+            return Ok(());
+        };
+        let (reply, answer) = std::sync::mpsc::channel();
+        let sent = requests.send(HotkeyRequest::Install(HotkeyChange {
+            clipboard: next.hot_key.clone(),
+            selection: next.selection_hot_key.clone(),
+            reply: Some(reply),
+        }));
+        let failed = || t("Global shortcuts could not be started.").to_string();
+        sent.map_err(|_| failed())?;
+        answer.recv_timeout(HOTKEY_ANSWER).map_err(|_| failed())?
     }
 
     /// Connect the thread that owns the global shortcuts.
+    pub fn connect_hotkeys(&self, requests: Sender<HotkeyRequest>) {
+        let _ = self.inner.hotkeys.set(requests);
+    }
+
+    /// Release the global shortcuts while the user records a new combination,
+    /// or take them back. Returns when it is done.
     ///
-    /// `requests` receives every change made in the dialog, together with the
-    /// channel for the answer.
-    pub fn connect_hotkeys(
-        &self,
-        requests: std::sync::mpsc::Sender<ofm_platform::hotkeys::HotkeyChange>,
-    ) {
-        let installer: HotkeyInstaller = Box::new(move |clipboard, selection| {
-            let (reply, answer) = std::sync::mpsc::channel();
-            let sent = requests.send(ofm_platform::hotkeys::HotkeyChange {
-                clipboard: clipboard.clone(),
-                selection: selection.clone(),
-                reply: Some(reply),
-            });
-            let failed = || t("Global shortcuts could not be started.").to_string();
-            sent.map_err(|_| failed())?;
-            answer.recv_timeout(HOTKEY_ANSWER).map_err(|_| failed())?
-        });
-        let _ = self.inner.hotkeys.set(installer);
+    /// Windows never delivers a registered combination to a window. The owning
+    /// thread takes the shortcuts back by itself after a minute.
+    pub fn set_hotkey_recording(&self, active: bool) {
+        let released = self.inner.hotkeys_released.swap(active, Ordering::SeqCst);
+        if !active && !released {
+            return;
+        }
+        let Some(requests) = self.inner.hotkeys.get() else {
+            return;
+        };
+        let (reply, answer) = std::sync::mpsc::channel();
+        let request = HotkeyRequest::Record {
+            active,
+            reply: Some(reply),
+        };
+        if requests.send(request).is_err() || answer.recv_timeout(HOTKEY_ANSWER).is_err() {
+            warn!("the hotkey thread did not answer (recording: {active})");
+        }
     }
 
     /// Apply a partial settings object coming from the frontend.
     ///
     /// The incoming object is merged over the current settings on the **wire**
     /// representation (camelCase), so fields the dialog does not own — the
-    /// per-provider memory, the stored keys — survive a partial save. Unknown or
-    /// invalid values keep their previous value: a stale UI cannot corrupt the
-    /// configuration.
+    /// per-provider memory, the stored keys — survive a partial save.
     ///
     /// # Errors
     ///
-    /// See [`Self::save_settings`].
+    /// See [`Self::save_settings`]. A payload that is not a settings object
+    /// changes nothing and is an error too.
     pub fn save_settings_json(&self, value: &Value) -> Result<(), String> {
-        let current = self.settings().clone();
-        let mut merged = serde_json::to_value(&current).unwrap_or_else(|_| json!({}));
-        if let (Some(target), Some(incoming)) = (merged.as_object_mut(), value.as_object()) {
-            for (key, incoming_value) in incoming {
-                target.insert(key.clone(), incoming_value.clone());
-            }
-        }
-        let updated = match serde_json::from_value::<AppSettings>(merged) {
-            Ok(settings) => settings,
-            Err(error) => {
-                warn!("ignoring a malformed settings payload: {error}");
-                return Ok(());
-            }
-        };
+        let updated = value
+            .as_object()
+            .ok_or_else(not_saved)
+            .and_then(|changes| with_changes(&self.settings(), changes))?;
         self.save_settings(updated)
     }
 
     /// Switch the interface language.
     pub fn set_interface_language(&self, language: AppLanguage) {
-        {
-            let mut settings = self
-                .inner
-                .settings
-                .write()
-                .unwrap_or_else(|p| p.into_inner());
-            if settings.interface_language == language {
-                return;
-            }
-            settings.interface_language = language;
-            self.persist(&settings);
+        if self.settings().interface_language == language {
+            return;
         }
+        self.update_settings(|settings| settings.interface_language = language);
         ofm_i18n::set_language(language);
-        {
-            let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
-            state.settings.interface_language = language;
-        }
         self.emit(AppEvent::InterfaceLanguage {
             value: language.code().to_string(),
         });
@@ -1714,10 +1772,11 @@ impl AppController {
                     cancel: Some(Arc::clone(&cancel)),
                     on_progress: None,
                     on_partial: None,
+                    fallback_shown: None,
                 };
                 match handle.block_on(translator.translate(request)) {
                     Ok(output) => {
-                        done.translated = true;
+                        done.translated |= !output.unchanged;
                         done.warnings += output.warnings;
                         done.used_fallback |= output.used_fallback;
                         done.error = output.interrupted_by.map(|error| error.message());
@@ -1768,9 +1827,11 @@ impl AppController {
             if !done.translated && done.error.is_none() {
                 done.error = done.rejection.take();
             }
+            // A document of numbers and addresses is finished as it is.
+            let usable = done.translated || (done.error.is_none() && !stopped);
 
             match result {
-                Ok(written) if done.translated => {
+                Ok(written) if usable => {
                     let label = if done.used_fallback {
                         fallback_label(&inner)
                     } else {
@@ -2169,6 +2230,11 @@ impl AppController {
             settings.last_tone = tone_value;
         });
         *self.inner.cache.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self
+            .inner
+            .result_source
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(entry.source_text);
 
         let state = self.state_guard().clone();
         self.emit(AppEvent::SourceText {
@@ -2685,6 +2751,12 @@ fn translate_now(inner: &Arc<Inner>, force: bool) {
     if cached {
         return;
     }
+    // From here on the pane no longer holds that result.
+    *inner.cache.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    *inner
+        .result_source
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) = None;
 
     // Cancel the previous job before its flag is replaced.  Only the job lock
     // is held here; the state write below happens after it is released.
@@ -2697,11 +2769,7 @@ fn translate_now(inner: &Arc<Inner>, force: bool) {
         }
         generation = inner.generation.fetch_add(1, Ordering::SeqCst) + 1;
         *current_job = Some(Arc::clone(&cancel));
-        inner
-            .streamed
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clear();
+        *inner.streamed.lock().unwrap_or_else(|p| p.into_inner()) = Streamed::default();
     }
     let error = config
         .model
@@ -2788,6 +2856,8 @@ fn translate_now(inner: &Arc<Inner>, force: bool) {
                 .checked_sub(PARTIAL_INTERVAL)
                 .unwrap_or_else(Instant::now),
         ));
+        let fallback_shown = Arc::new(AtomicBool::new(false));
+        let by_fallback = Arc::clone(&fallback_shown);
         let partial: ofm_net::PartialFn = Arc::new(move |chunk: &str| {
             let _current_job = partial_worker
                 .cancel
@@ -2799,7 +2869,10 @@ fn translate_now(inner: &Arc<Inner>, force: bool) {
             *partial_worker
                 .streamed
                 .lock()
-                .unwrap_or_else(|p| p.into_inner()) = chunk.to_string();
+                .unwrap_or_else(|p| p.into_inner()) = Streamed {
+                text: chunk.to_string(),
+                by_fallback: by_fallback.load(Ordering::SeqCst),
+            };
             {
                 let mut last = last_partial.lock().unwrap_or_else(|p| p.into_inner());
                 if !chunk.is_empty() && last.elapsed() < PARTIAL_INTERVAL {
@@ -2841,6 +2914,7 @@ fn translate_now(inner: &Arc<Inner>, force: bool) {
             cancel: Some(Arc::clone(&cancel)),
             on_progress: Some(progress),
             on_partial: Some(partial),
+            fallback_shown: Some(fallback_shown),
         };
 
         let outcome = worker.translator.translate_text(request, one_request).await;
@@ -2851,11 +2925,11 @@ fn translate_now(inner: &Arc<Inner>, force: bool) {
             return;
         }
 
-        let streamed =
-            std::mem::take(&mut *worker.streamed.lock().unwrap_or_else(|p| p.into_inner()));
+        *worker.streamed.lock().unwrap_or_else(|p| p.into_inner()) = Streamed::default();
         let outcome = match outcome {
             Ok(mut output) => match output.interrupted_by.take() {
-                Some(error) => Err((error, output.text, output.used_fallback)),
+                // Text and label belong to the same provider.
+                Some(error) => Err((error, output.finished, output.used_fallback)),
                 None => Ok(output),
             },
             Err(error) => Err((error, String::new(), false)),
@@ -2881,6 +2955,10 @@ fn translate_now(inner: &Arc<Inner>, force: bool) {
                     }
                 }
                 *worker.cache.lock().unwrap_or_else(|p| p.into_inner()) = Some(key);
+                *worker
+                    .result_source
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()) = Some(text.clone());
 
                 send(
                     &worker,
@@ -2944,11 +3022,7 @@ fn translate_now(inner: &Arc<Inner>, force: bool) {
                 {
                     let mut state = worker.state.write().unwrap_or_else(|p| p.into_inner());
                     state.is_translating = false;
-                    state.translated_text = if streamed.trim().is_empty() {
-                        finished
-                    } else {
-                        streamed
-                    };
+                    state.translated_text = finished;
                     state.incomplete = !state.translated_text.trim().is_empty();
                     state.using_fallback = used_fallback && state.incomplete;
                     state.completed = 0;
@@ -2981,6 +3055,41 @@ fn translate_now(inner: &Arc<Inner>, force: bool) {
             }
         }
     });
+}
+
+fn not_saved() -> String {
+    t("The settings could not be saved.").to_string()
+}
+
+/// `settings` with the fields of `changes`, both in the wire format.
+fn with_changes(
+    settings: &AppSettings,
+    changes: &serde_json::Map<String, Value>,
+) -> Result<AppSettings, String> {
+    let mut merged = serde_json::to_value(settings).unwrap_or_else(|_| json!({}));
+    if let Some(target) = merged.as_object_mut() {
+        target.extend(changes.clone());
+    }
+    serde_json::from_value(merged).map_err(|error| {
+        warn!("refusing a malformed settings payload: {error}");
+        not_saved()
+    })
+}
+
+/// What changed between `before` and `after`, applied to `settings`.
+fn changes_applied(
+    before: &AppSettings,
+    after: &AppSettings,
+    settings: &AppSettings,
+) -> Result<AppSettings, String> {
+    let wire = |settings| serde_json::to_value(settings).unwrap_or_else(|_| json!({}));
+    let before = wire(before);
+    let mut changes = match wire(after) {
+        Value::Object(fields) => fields,
+        _ => return Err(not_saved()),
+    };
+    changes.retain(|key, value| before.get(key.as_str()) != Some(value));
+    with_changes(settings, &changes)
 }
 
 /// Plain text and (when the view is rich) HTML for the clipboard.
@@ -3135,7 +3244,7 @@ mod tests_support {
             true
         }
 
-        fn selection(&self) -> Option<String> {
+        fn selection(&self, _shortcut: &KeyCombo) -> Option<String> {
             self.clipboard()
         }
     }
@@ -4879,8 +4988,9 @@ mod audit_tests {
         let answers = std::thread::spawn(move || {
             let mut asked = Vec::new();
             for answer in [Err("taken".to_string()), Ok(())] {
-                let change: ofm_platform::hotkeys::HotkeyChange =
-                    received.recv().expect("a request");
+                let HotkeyRequest::Install(change) = received.recv().expect("a request") else {
+                    panic!("no recording was started");
+                };
                 asked.push((change.clipboard.display(), change.selection.display()));
                 change
                     .reply
@@ -4953,6 +5063,270 @@ mod audit_tests {
             .save_settings_json(&json!({ "temperature": 0.4 }))
             .expect("saved");
         assert_eq!(reopened.controller.provider_api_key(), "gsk-1");
+    }
+
+    /// Another program held settings.json at launch and has let it go since.
+    #[cfg(unix)]
+    #[test]
+    fn a_settings_file_locked_at_launch_is_not_replaced_by_defaults() {
+        use std::os::unix::fs::PermissionsExt;
+
+        type Change = fn(&AppController);
+        let changes: [Change; 3] = [
+            |controller| controller.set_style("literal"),
+            |controller| controller.apply_model("other-model"),
+            |controller| {
+                // The dialog was filled with the defaults and sends all of them.
+                let mut fields = controller.settings_json();
+                fields["temperature"] = json!(0.9);
+                controller.save_settings_json(&fields).expect("saved");
+            },
+        ];
+        for (index, change) in changes.into_iter().enumerate() {
+            let fixture = Fixture::new("locked-settings");
+            fixture.configure(NOWHERE, |settings| {
+                settings.temperature = 0.25;
+                settings.last_target_code = "pl".to_string();
+                settings.last_tone = "formal".to_string();
+            });
+            let file = fixture.directory.join("settings.json");
+            let lock = |mode| {
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode))
+                    .expect("permissions")
+            };
+            lock(0o000);
+            let reopened = Fixture::open(fixture.directory.clone());
+            lock(0o600);
+            let controller = &reopened.controller;
+            assert_ne!(controller.settings().base_url, NOWHERE);
+            change(controller);
+
+            let saved = AppSettings::load_from(&file);
+            assert_eq!(saved.base_url, NOWHERE);
+            assert_eq!(saved.last_target_code, "pl");
+            let expected = [
+                (0.25, "literal", "test-model"),
+                (0.25, "auto", "other-model"),
+                (0.9, "auto", "test-model"),
+            ][index];
+            assert_eq!(
+                (
+                    saved.temperature,
+                    saved.last_style.as_str(),
+                    saved.model.as_str()
+                ),
+                expected
+            );
+            let state = controller.state();
+            assert_eq!(state.settings.base_url, NOWHERE);
+            assert_eq!(
+                (state.target_language.as_str(), state.tone.as_str()),
+                ("pl", "formal")
+            );
+            assert_eq!(state.style, expected.1);
+            assert!(state.settings_notice.is_none(), "nothing was lost");
+        }
+    }
+
+    #[test]
+    fn the_user_is_told_about_the_copy_of_a_damaged_settings_file() {
+        let fixture = Fixture::new("damaged-settings");
+        std::fs::write(fixture.directory.join("settings.json"), "{ damaged").expect("seed");
+        let reopened = Fixture::open(fixture.directory.clone());
+        let mut events = reopened.controller.subscribe();
+        reopened.controller.set_style("literal");
+        let notice = reopened
+            .controller
+            .state()
+            .settings_notice
+            .expect("a notice");
+        assert!(notice.contains("settings.json.bak"), "{notice}");
+        assert!(std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::StateChanged)));
+    }
+
+    #[test]
+    fn a_malformed_settings_payload_is_an_error() {
+        let fixture = Fixture::new("malformed");
+        let controller = &fixture.controller;
+        let before = controller.settings().clone();
+        for payload in [json!({ "temperature": "warm" }), json!([1]), json!(null)] {
+            assert!(
+                controller.save_settings_json(&payload).is_err(),
+                "{payload}"
+            );
+        }
+        assert_eq!(*controller.settings(), before);
+    }
+
+    /// The shortcuts come back after every way a recording can end.
+    #[test]
+    fn a_recording_releases_the_shortcuts_until_it_ends_or_a_save() {
+        let fixture = Fixture::new("recording");
+        let controller = &fixture.controller;
+        controller.set_hotkey_recording(true); // no owner yet: nothing to wait for
+        controller.set_hotkey_recording(false);
+
+        let (requests, received) = std::sync::mpsc::channel();
+        controller.connect_hotkeys(requests);
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&log);
+        std::thread::spawn(move || {
+            for request in received {
+                if let HotkeyRequest::Record { active, reply } = request {
+                    seen.lock().expect("log").push(active);
+                    let _ = reply.expect("a reply channel").send(());
+                }
+            }
+        });
+        controller.set_hotkey_recording(false); // a window that loses the focus
+        assert!(log.lock().expect("log").is_empty());
+        controller.set_hotkey_recording(true);
+        controller.set_hotkey_recording(false);
+        controller.set_hotkey_recording(true);
+        controller
+            .save_settings_json(&json!({ "temperature": 0.4 }))
+            .expect("saved");
+        assert_eq!(*log.lock().expect("log"), vec![true, false, true, false]);
+    }
+
+    /// Stop while the fallback has not produced anything yet.
+    #[test]
+    fn stopping_the_fallback_keeps_what_the_primary_finished() {
+        let primary = first_paragraph_only(|| None);
+        let backup = FakeBackend::start_with(|_| {
+            std::thread::sleep(Duration::from_millis(500));
+            Some("First paragraph.".to_string())
+        });
+        let fixture = Fixture::new("stop-fallback");
+        fixture.configure(primary.base_url(), |settings| {
+            settings.fallback_enabled = true;
+            settings.fallback_provider = Provider::LmStudio;
+            settings.fallback_base_url = backup.base_url().to_string();
+            settings.fallback_model = "backup".to_string();
+        });
+        let controller = &fixture.controller;
+        controller.set_source_text(TWO_PARAGRAPHS);
+        controller.translate(true);
+        wait("the fallback", || !backup.requests().is_empty());
+        assert_eq!(controller.translated_text(), "First paragraph.");
+        controller.cancel();
+        let state = controller.state();
+        assert_eq!(state.translated_text, "First paragraph.");
+        assert!(state.incomplete && !state.using_fallback);
+    }
+
+    /// The pane shows the fallback's text, so Stop must name the fallback.
+    #[test]
+    fn stopping_the_fallback_after_it_got_further_labels_its_text() {
+        let primary = first_paragraph_only(|| None);
+        let backup = FakeBackend::start_with(|body| {
+            if body.contains("Dritter") {
+                std::thread::sleep(Duration::from_millis(500));
+                return None;
+            }
+            let first = body.contains("Erster");
+            Some(
+                if first {
+                    "First paragraph."
+                } else {
+                    "Second paragraph."
+                }
+                .to_string(),
+            )
+        });
+        let fixture = Fixture::new("stop-further");
+        fixture.configure(primary.base_url(), |settings| {
+            settings.fallback_enabled = true;
+            settings.fallback_provider = Provider::LmStudio;
+            settings.fallback_base_url = backup.base_url().to_string();
+            settings.fallback_model = "backup".to_string();
+        });
+        let controller = &fixture.controller;
+        controller.set_source_text("Erster Absatz.\n\nZweiter Absatz.\n\nDritter Absatz.");
+        controller.translate(true);
+        wait("the last paragraph", || {
+            backup
+                .requests()
+                .iter()
+                .any(|body| body.contains("Dritter"))
+        });
+        controller.cancel();
+        let state = controller.state();
+        assert_eq!(
+            state.translated_text,
+            "First paragraph.\n\nSecond paragraph."
+        );
+        assert!(state.incomplete && state.using_fallback);
+    }
+
+    #[test]
+    fn a_partial_result_is_never_taken_for_the_cached_one() {
+        let backend = FakeBackend::start_with(|body| {
+            if body.contains("Guten Morgen") {
+                Some("Good morning.".to_string())
+            } else {
+                body.contains("Erster")
+                    .then(|| "First paragraph.".to_string())
+            }
+        });
+        let fixture = Fixture::new("stale-partial");
+        fixture.configure(backend.base_url(), |_| {});
+        let controller = &fixture.controller;
+        let translate = |text: &str, expected: &str| {
+            controller.set_source_text(text);
+            controller.translate(false);
+            wait(text, || !controller.state().is_translating);
+            assert_eq!(controller.translated_text(), expected);
+        };
+        translate("Guten Morgen.", "Good morning.");
+        translate(TWO_PARAGRAPHS, "First paragraph.");
+        translate("Guten Morgen.", "Good morning.");
+    }
+
+    #[test]
+    fn swapping_never_replaces_an_edited_text() {
+        let backend = FakeBackend::start("Good morning.");
+        let fixture = Fixture::new("swap-edited");
+        fixture.configure(backend.base_url(), |_| {});
+        let controller = &fixture.controller;
+        controller.set_source_language("de");
+        controller.set_source_text("Guten Morgen.");
+        controller.translate(true);
+        wait("the translation", || !controller.state().is_translating);
+        controller.set_source_text("Guten Morgen, Anna.");
+        controller.swap_languages();
+        assert_eq!(controller.source_text(), "Guten Morgen, Anna.");
+        assert_eq!(controller.state().source_language, "en");
+        controller.cancel();
+
+        // An entry of the history is a finished translation of its text.
+        let entry = controller.history_search("").pop().expect("history");
+        controller.load_history_entry(&entry.id);
+        controller.swap_languages();
+        assert_eq!(controller.source_text(), "Good morning.");
+        controller.cancel();
+    }
+
+    #[test]
+    fn numbers_do_not_make_a_failed_file_look_translated() {
+        let backend = FakeBackend::start("???");
+        let fixture = Fixture::new("file-numbers");
+        fixture.configure(backend.base_url(), |_| {});
+        let path = fixture.directory.join("report.txt");
+        let job = || fixture.controller.state().file_job.expect("job");
+        for (text, state) in [
+            ("2024\n\nGuten Morgen.", "failed"),
+            ("2024\n\n15 000", "done"),
+        ] {
+            std::fs::write(&path, text).expect("write the document");
+            fixture.controller.start_file_translation(&path, Some("en"));
+            wait("the end", || {
+                ["failed", "done"].contains(&job().state.as_str())
+            });
+            assert_eq!(job().state, state);
+            assert_eq!(job().output.is_some(), state == "done");
+        }
     }
 
     #[test]

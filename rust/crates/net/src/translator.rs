@@ -18,8 +18,10 @@
 //! The [`Translator`] holds only the HTTP client, so several tasks may share
 //! one instance (the app runs translate, file and write jobs concurrently).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt;
 use reqwest::{Client, ClientBuilder};
@@ -27,15 +29,15 @@ use reqwest::{Client, ClientBuilder};
 use ofm_config::{BackendConfig, BackendKind, PromptFamily};
 use ofm_i18n::Language;
 use ofm_text::{
-    OutputSanitizer, PromptBuilder, TextChunk, TextChunker, TokenRestorer, TranslationStyle,
-    TranslationTone,
+    text_weight, OutputSanitizer, PromptBuilder, TextChunk, TextChunker, TokenRestorer,
+    TranslationStyle, TranslationTone,
 };
 
 use crate::budget::OutputBudget;
 use crate::error::{http_error, ErrorKind, TranslationError};
 use crate::pipeline::{
-    contains_markdown, is_letter, markdown_structure, plan_blocks, preserves_table_row, rewrap,
-    split_mixed_line, translation_chunks, validated, validated_whole, with_source_language, Block,
+    contains_markdown, markdown_structure, plan_blocks, preserves_table_row, rewrap,
+    split_mixed_line, translation_chunks, validated, validated_lines, with_source_language, Block,
     Candidate, CandidateSelector,
 };
 use crate::probe::probe_models;
@@ -79,7 +81,7 @@ const WARM_UP_PROMPT: &str = "Hello";
 /// own accumulators, so one translator can serve several tasks at once.
 pub struct Translator {
     client: Client,
-    /// For servers on this computer: a system proxy cannot reach them.
+    /// For servers on this computer or network: a proxy may not reach them.
     direct: Client,
 }
 
@@ -110,7 +112,7 @@ impl Translator {
 
     /// The HTTP client for `config`'s server.
     fn client(&self, config: &BackendConfig) -> &Client {
-        if config.is_loopback() {
+        if config.is_local_endpoint() {
             &self.direct
         } else {
             &self.client
@@ -143,6 +145,7 @@ impl Translator {
             return Ok(TranslationOutput {
                 text: request.text.to_string(),
                 duration_ms: Some(0),
+                unchanged: true,
                 ..TranslationOutput::default()
             });
         }
@@ -153,14 +156,21 @@ impl Translator {
         } else {
             MAX_PATIENCE
         };
-        let failure = match self
-            .run_job(&request, request.config, one_request, patience)
+        let shown = Preview::default();
+        let mut failure = match self
+            .run_job(
+                &shown.watch(&request, None),
+                request.config,
+                one_request,
+                patience,
+            )
             .await
         {
             Ok(job) => return Ok(job.into_output(started, false, None)),
             Err(failure) => failure,
         };
         check_cancelled(request.cancel.as_ref())?;
+        failure.keep_preview(&shown);
         let Some(fallback) = fallback else {
             return failure.into_result(started, false);
         };
@@ -169,18 +179,26 @@ impl Translator {
             "primary translation failed ({}); retrying on the fallback backend",
             failure.error
         );
-        emit_partial(&request.on_partial, "");
+        // What the primary finished stays on screen until there is more to show.
+        let finished = failure.partial.finished.as_str();
+        let shown = Preview::default();
         match self
-            .run_job(&request, fallback, one_request, MAX_PATIENCE)
+            .run_job(
+                &shown.watch(&request, Some(finished)),
+                fallback,
+                one_request,
+                MAX_PATIENCE,
+            )
             .await
         {
             Ok(job) => Ok(job.into_output(started, true, None)),
-            Err(second) => {
+            Err(mut second) => {
                 check_cancelled(request.cancel.as_ref())?;
                 log::warn!("fallback failed as well ({})", second.error);
-                // Show the work of whichever backend got anywhere, and the
-                // reason the user's own choice did not work.
-                if failure.partial.translated == 0 && second.partial.translated > 0 {
+                second.keep_preview(&shown);
+                // Show the work of whichever backend got further. The reason is
+                // the one that stopped that backend.
+                if is_longer(&second.partial.finished, finished) {
                     return second.into_result(started, true);
                 }
                 failure.into_result(started, false)
@@ -325,6 +343,8 @@ impl Translator {
     ) -> Result<JobResult, JobFailure> {
         let normalized = TextChunker::normalize(request.text);
         let mut rejected_whole_prompt = None;
+        let mut known = HashMap::new();
+        let mut stats = Some((0, 0.0));
         if one_request {
             if let Some((prompt, output_limit)) = self.whole_prompt(&normalized, request, config) {
                 report(&request.on_progress, 0, 1);
@@ -338,14 +358,24 @@ impl Translator {
                 {
                     Ok(Some(reply)) => {
                         check_cancelled(request.cancel.as_ref()).map_err(JobFailure::empty)?;
-                        emit_partial(&request.on_partial, &reply.text);
-                        report(&request.on_progress, 1, 1);
-                        return Ok(JobResult {
-                            text: reply.text,
-                            warnings: 0,
-                            translated: 1,
-                            stats: reply.stats,
-                        });
+                        let clean: Vec<&str> =
+                            reply.lines.iter().filter_map(Candidate::accepted).collect();
+                        if clean.len() == reply.lines.len() {
+                            let text = clean.join("\n");
+                            emit_partial(&request.on_partial, &text);
+                            report(&request.on_progress, 1, 1);
+                            return Ok(JobResult {
+                                text,
+                                stats: reply.stats,
+                                ..JobResult::default()
+                            });
+                        }
+                        // Only the doubtful lines are asked for again.
+                        known = TextChunker::lines_with_code(normalized.trim_matches('\n'))
+                            .map(|(line, _)| line.to_string())
+                            .zip(reply.lines)
+                            .collect();
+                        stats = reply.stats;
                     }
                     Ok(None) => {}
                     Err(error) => return Err(JobFailure::empty(error)),
@@ -358,6 +388,7 @@ impl Translator {
         if chunks.is_empty() {
             return Ok(JobResult {
                 text: request.text.to_string(),
+                unchanged: true,
                 ..JobResult::default()
             });
         }
@@ -368,6 +399,7 @@ impl Translator {
             chunks: &chunks,
             table_chunks: &table_chunks,
             rejected_whole_prompt: rejected_whole_prompt.as_deref(),
+            known,
             group_failures: AtomicUsize::new(0),
             patience,
         };
@@ -377,7 +409,6 @@ impl Translator {
         let mut lines: Vec<String> = Vec::with_capacity(total);
         let mut warnings = 0usize;
         let mut translated = 0usize;
-        let mut stats = Some((0, 0.0));
 
         // `buffered` keeps the order of the blocks. Dropping it on an error
         // closes the requests that are still running.
@@ -395,7 +426,7 @@ impl Translator {
                 lines.push(line.text);
             }
             // Until something is translated the pane would show source text.
-            if !lines.is_empty() && failure.is_none() && (translated > 0 || warnings == 0) {
+            if failure.is_none() && translated > 0 {
                 emit_partial(&request.on_partial, &compose_through(&chunks, &lines));
             }
             if let Some(error) = failure {
@@ -414,8 +445,9 @@ impl Translator {
         Ok(JobResult {
             text: compose_through(&chunks, &lines),
             warnings,
-            translated,
             stats,
+            unchanged: translated == 0,
+            ..JobResult::default()
         })
     }
 
@@ -446,7 +478,7 @@ impl Translator {
         config: &BackendConfig,
         whole: WholeRequest<'_>,
         patience: Duration,
-    ) -> Result<Option<ChatResult>, TranslationError> {
+    ) -> Result<Option<WholeReply>, TranslationError> {
         let result = self
             .stream(
                 prompt,
@@ -459,8 +491,12 @@ impl Translator {
             .await;
         match result {
             Ok(raw) if raw.exceeded_limit => Ok(None),
-            Ok(raw) => Ok(validated_whole(&raw.text, text, request.target)
-                .map(|text| ChatResult { text, ..raw })),
+            Ok(raw) => Ok(
+                validated_lines(&raw.text, text, request.target).map(|lines| WholeReply {
+                    lines,
+                    stats: raw.stats,
+                }),
+            ),
             Err(error)
                 if error.kind == ErrorKind::Empty
                     || error.status == Some(413)
@@ -480,42 +516,52 @@ impl Translator {
         job: &BlockJob<'_>,
         block: &Block,
     ) -> (Vec<LineResult>, Option<TranslationError>) {
-        if block.chunks.len() > 1 && job.group_failures.load(Ordering::Relaxed) < GROUP_FAILURES {
+        let source = &job.chunks[block.chunks.clone()];
+        let mut ready: Vec<Option<LineResult>> =
+            source.iter().map(|chunk| job.known_line(chunk)).collect();
+        if block.chunks.len() > 1
+            && ready.iter().all(Option::is_none)
+            && job.group_failures.load(Ordering::Relaxed) < GROUP_FAILURES
+        {
             match self.translate_together(job, block).await {
-                Ok(Some(lines)) => return (lines, None),
+                Ok(Some(lines)) => ready = lines,
                 Ok(None) => {
                     job.group_failures.fetch_add(1, Ordering::Relaxed);
                 }
                 Err(error) => return (Vec::new(), Some(error)),
             }
         }
-        let mut lines = Vec::with_capacity(block.chunks.len());
-        for index in block.chunks.clone() {
-            match self.translate_line(job, index).await {
-                Ok(line) => lines.push(line),
-                Err(error) => return (lines, Some(error)),
+        let mut lines = Vec::with_capacity(ready.len());
+        for (index, line) in block.chunks.clone().zip(ready) {
+            match line {
+                Some(line) => lines.push(line),
+                None => match self.translate_line(job, index).await {
+                    Ok(line) => lines.push(line),
+                    Err(error) => return (lines, Some(error)),
+                },
             }
         }
         (lines, None)
     }
 
     /// Translate several lines with one request; `None` when the reply does not
-    /// have the same lines.
+    /// have the same lines. A line without a clean translation is `None` too: it
+    /// must not hide behind its neighbours.
     async fn translate_together(
         &self,
         job: &BlockJob<'_>,
         block: &Block,
-    ) -> Result<Option<Vec<LineResult>>, TranslationError> {
+    ) -> Result<Option<Vec<Option<LineResult>>>, TranslationError> {
         let source = &job.chunks[block.chunks.clone()];
         let bodies: Vec<&str> = source.iter().map(|chunk| chunk.text.as_str()).collect();
-        let (texts, stats) = if block.wrapped {
+        let (texts, stats): (Vec<Option<String>>, _) = if block.wrapped {
             let paragraph = bodies.join(" ");
             let line = self.translate_text_line(job, &paragraph, false).await?;
             if !matches!(line.outcome, Outcome::Translated) {
                 return Ok(None);
             }
-            match rewrap(&line.text, source, job.request.target) {
-                Some(lines) => (lines, line.stats),
+            match rewrap(&line.text, source) {
+                Some(lines) => (lines.into_iter().map(Some).collect(), line.stats),
                 None => return Ok(None),
             }
         } else {
@@ -535,11 +581,11 @@ impl Translator {
                 .translate_whole(&prompt, &text, job.request, job.config, whole, job.patience)
                 .await?;
             match reply {
-                Some(reply) => (
-                    reply.text.split('\n').map(str::to_string).collect(),
-                    reply.stats,
-                ),
-                None => return Ok(None),
+                Some(reply) if reply.lines.iter().any(|line| line.accepted().is_some()) => {
+                    let line = |line: &Candidate| line.accepted().map(str::to_string);
+                    (reply.lines.iter().map(line).collect(), reply.stats)
+                }
+                _ => return Ok(None),
             }
         };
         if texts.len() != source.len() {
@@ -549,11 +595,13 @@ impl Translator {
         Ok(Some(
             texts
                 .into_iter()
-                .map(|text| LineResult {
-                    text,
-                    outcome: Outcome::Translated,
-                    // One request: its timings count once.
-                    stats: stats.take().unwrap_or(Some((0, 0.0))),
+                .map(|text| {
+                    Some(LineResult {
+                        text: text?,
+                        outcome: Outcome::Translated,
+                        // One request: its timings count once.
+                        stats: stats.take().unwrap_or(Some((0, 0.0))),
+                    })
                 })
                 .collect(),
         ))
@@ -569,20 +617,18 @@ impl Translator {
         let chunk = &job.chunks[index];
         let body = &chunk.text;
         let is_table = job.table_chunks.binary_search(&index).is_ok();
-        let has_letters = body.chars().any(is_letter);
         let long_table_row = is_table
             && chunk.prefix.chars().count() + body.chars().count() > TextChunker::LINE_LIMIT;
-        if chunk.is_code || !has_letters || long_table_row {
-            // Fenced code and punctuation-only lines pass through untouched.
-            let outcome = if long_table_row && has_letters {
-                Outcome::Failed
-            } else {
-                Outcome::Unchanged
-            };
-            return Ok(LineResult::kept(body, outcome));
-        }
         let (keep, translatable) =
             split_mixed_line(body).unwrap_or_else(|| (String::new(), body.clone()));
+        // Code, numbers and addresses pass through untouched. They say nothing
+        // about whether the provider works.
+        if chunk.is_code || TokenRestorer::contains_only_protected_text(&translatable) {
+            return Ok(LineResult::kept(body, Outcome::Unchanged));
+        }
+        if long_table_row {
+            return Ok(LineResult::kept(body, Outcome::Failed));
+        }
         if is_table || !chunk.prefix.is_empty() || chunk.is_heading {
             let line = self
                 .translate_structured_line(job, chunk, &translatable, is_table)
@@ -603,6 +649,7 @@ impl Translator {
         let options = BlockOptions {
             requires_markdown_structure: false,
             rejected_whole_prompt: job.rejected_whole_prompt.filter(|_| skip_rejected),
+            suspect: job.known_suspect(text),
         };
         self.finish_line(job, text, contains_markdown(text), false, options)
             .await
@@ -620,6 +667,7 @@ impl Translator {
         let options = BlockOptions {
             requires_markdown_structure: is_table,
             rejected_whole_prompt: job.rejected_whole_prompt,
+            suspect: None,
         };
         self.finish_line(
             job,
@@ -704,9 +752,9 @@ impl Translator {
         let source = plan.text;
         let request = job.request;
         let max_bytes = reply_limit(source);
-        let mut selector = CandidateSelector::default();
+        let mut selector = CandidateSelector::after(options.suspect);
         // Timings of the answer that may still turn out to be the translation.
-        let mut suspect_stats = None;
+        let mut suspect_stats = options.suspect.map(|_| Some((0, 0.0)));
 
         for (index, prompt) in plan.ladder().into_iter().enumerate() {
             let prompt = with_source_language(prompt, plan.source_hint());
@@ -731,6 +779,7 @@ impl Translator {
                         candidate = Candidate::Reject;
                     }
                 }
+                let is_odd = matches!(candidate, Candidate::Suspicious(_));
                 let stats = match candidate {
                     Candidate::Accept(_) => raw.stats,
                     Candidate::Suspicious(_) => *suspect_stats.get_or_insert(raw.stats),
@@ -744,6 +793,10 @@ impl Translator {
                     });
                 }
                 log::debug!("no clean model output yet (prompt {index}, attempt {attempt})");
+                if is_odd {
+                    // Another wording tells a translation from a habit.
+                    break;
+                }
             }
         }
         if let Some(text) = selector.into_suspect() {
@@ -890,12 +943,8 @@ impl Translator {
                 result => return result,
             };
             let delay = error
-                .detail
-                .trim()
-                .parse::<f64>()
-                .ok()
-                .filter(|_| error.status.is_some())
-                .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+                .status
+                .and_then(|_| retry_delay(&error.detail, SystemTime::now()))
                 .unwrap_or(Duration::from_secs(1 << retries));
             if delay > patience {
                 return Err(error);
@@ -953,10 +1002,37 @@ struct BlockJob<'a> {
     chunks: &'a [TextChunk],
     table_chunks: &'a [usize],
     rejected_whole_prompt: Option<&'a str>,
+    /// Lines of a reply to the whole text that was not clean throughout.
+    known: HashMap<String, Candidate>,
     /// Replies that did not keep the lines apart; after a few the model is only
     /// asked line by line.
     group_failures: AtomicUsize,
     patience: Duration,
+}
+
+impl BlockJob<'_> {
+    /// The clean translation of a line that is already there.
+    fn known_line(&self, chunk: &TextChunk) -> Option<LineResult> {
+        // Code and numbers in the reply prove nothing about the provider.
+        if chunk.is_code || TokenRestorer::contains_only_protected_text(&chunk.text) {
+            return None;
+        }
+        let line = self.known.get(&format!("{}{}", chunk.prefix, chunk.text))?;
+        Some(LineResult {
+            text: line.accepted()?.strip_prefix(&chunk.prefix)?.to_string(),
+            outcome: Outcome::Translated,
+            // The request is already counted.
+            stats: Some((0, 0.0)),
+        })
+    }
+
+    /// The first odd answer for a line of prose.
+    fn known_suspect(&self, text: &str) -> Option<&str> {
+        match self.known.get(text)? {
+            Candidate::Suspicious(answer) => Some(answer),
+            _ => None,
+        }
+    }
 }
 
 /// Options of the prompt ladder.
@@ -964,6 +1040,8 @@ struct BlockJob<'a> {
 struct BlockOptions<'a> {
     requires_markdown_structure: bool,
     rejected_whole_prompt: Option<&'a str>,
+    /// An odd answer the model has already given.
+    suspect: Option<&'a str>,
 }
 
 /// One translated block.
@@ -1011,9 +1089,11 @@ impl LineResult {
 struct JobResult {
     text: String,
     warnings: usize,
-    /// Lines the model translated.
-    translated: usize,
     stats: Option<GenerationStats>,
+    /// The translated beginning of a job that stopped early.
+    finished: String,
+    /// Nothing needed a translation.
+    unchanged: bool,
 }
 
 impl JobResult {
@@ -1030,6 +1110,8 @@ impl JobResult {
             duration_ms: Some(elapsed_ms(started)),
             used_fallback,
             interrupted_by,
+            finished: self.finished,
+            unchanged: self.unchanged,
         }
     }
 }
@@ -1049,19 +1131,87 @@ impl JobFailure {
         }
     }
 
+    /// A reply in one piece has no finished blocks: what the user has already
+    /// read of it is the result.
+    fn keep_preview(&mut self, shown: &Preview) {
+        if self.partial.finished.is_empty() {
+            self.partial.finished = shown.text();
+            self.partial.text.clone_from(&self.partial.finished);
+        }
+    }
+
     /// The finished part with the reason it ends there, or just the reason.
     fn into_result(
         self,
         started: Instant,
         used_fallback: bool,
     ) -> Result<TranslationOutput, TranslationError> {
-        if self.partial.translated == 0 {
+        if self.partial.finished.trim().is_empty() {
             return Err(self.error);
         }
         Ok(self
             .partial
             .into_output(started, used_fallback, Some(self.error)))
     }
+}
+
+/// The text a job has shown so far.
+#[derive(Clone, Default)]
+struct Preview(Arc<Mutex<String>>);
+
+impl Preview {
+    fn text(&self) -> String {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// `request` with a partial callback that records the text and passes it on.
+    /// The fallback gets the text on screen as `kept`: it stays until there is a
+    /// longer one.
+    fn watch<'a>(
+        &self,
+        request: &TranslateRequest<'a>,
+        kept: Option<&str>,
+    ) -> TranslateRequest<'a> {
+        let on_partial = request.on_partial.clone().map(|callback| -> PartialFn {
+            let shown = Arc::clone(&self.0);
+            let is_fallback = kept.is_some();
+            let kept = kept.unwrap_or_default().to_string();
+            let replaced = AtomicBool::new(kept.is_empty());
+            let label = request.fallback_shown.clone();
+            let show = move |text: &str, by_fallback: bool| {
+                if let Some(label) = &label {
+                    label.store(by_fallback, Ordering::SeqCst);
+                }
+                callback(text);
+            };
+            Arc::new(move |text: &str| {
+                *shown.lock().unwrap_or_else(|p| p.into_inner()) = text.to_string();
+                if kept.is_empty() || is_longer(text, &kept) {
+                    replaced.store(true, Ordering::Relaxed);
+                    show(text, is_fallback);
+                } else if replaced.swap(false, Ordering::Relaxed) {
+                    show(&kept, false);
+                }
+            })
+        });
+        TranslateRequest {
+            on_partial,
+            on_progress: request.on_progress.clone(),
+            cancel: request.cancel.clone(),
+            fallback_shown: request.fallback_shown.clone(),
+            ..*request
+        }
+    }
+}
+
+fn is_longer(text: &str, other: &str) -> bool {
+    text.chars().count() > other.chars().count()
+}
+
+/// A reply with the same lines as its source.
+struct WholeReply {
+    lines: Vec<Candidate>,
+    stats: Option<GenerationStats>,
 }
 
 /// One streamed candidate.
@@ -1406,6 +1556,51 @@ fn stream_error(error: &reqwest::Error, cancel: Option<&CancelFlag>) -> Translat
     TranslationError::new(ErrorKind::Interrupted).with_detail(error.to_string())
 }
 
+/// The wait a `Retry-After` value asks for: seconds or an HTTP date.
+fn retry_delay(value: &str, now: SystemTime) -> Option<Duration> {
+    let value = value.trim();
+    if let Ok(seconds) = value.parse::<f64>() {
+        return Duration::try_from_secs_f64(seconds).ok();
+    }
+    let at = UNIX_EPOCH + Duration::from_secs(http_date(value)?);
+    Some(at.duration_since(now).unwrap_or_default())
+}
+
+/// Unix time of an HTTP date such as `Sun, 06 Nov 1994 08:49:37 GMT`.
+fn http_date(value: &str) -> Option<u64> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let parts: Vec<&str> = value.split_whitespace().collect();
+    let [_, day, month, year, time, "GMT" | "UTC"] = parts[..] else {
+        return None;
+    };
+    let day: u64 = day.parse().ok().filter(|day| (1..=31).contains(day))?;
+    let month = MONTHS.iter().position(|name| *name == month)? as u64;
+    let year: u64 = year
+        .parse()
+        .ok()
+        .filter(|year| (1970..=9999).contains(year))?;
+    let mut seconds = 0;
+    let mut fields = 0;
+    for field in time.split(':') {
+        seconds = seconds * 60 + field.parse::<u64>().ok().filter(|field| *field <= 60)?;
+        fields += 1;
+    }
+    if fields != 3 {
+        return None;
+    }
+    // Days since 1970 of a year that starts in March: leap days come last.
+    let shifted_year = if month < 2 { year - 1 } else { year };
+    let shifted_month = (month + 10) % 12;
+    let days = 365 * shifted_year + shifted_year / 4 - shifted_year / 100
+        + shifted_year / 400
+        + (153 * shifted_month + 2) / 5
+        + day
+        - 1;
+    Some((days - 719_468) * 86_400 + seconds)
+}
+
 /// Protocol specific `detail` for a failed status (Retry-After or model id).
 fn status_detail(status: u16, response: &reqwest::Response, config: &BackendConfig) -> String {
     if status == 429 || status >= 500 {
@@ -1502,6 +1697,11 @@ fn abandoned(
     mut warnings: usize,
     stats: Option<GenerationStats>,
 ) -> JobResult {
+    let finished = if translated > 0 {
+        compose_through(chunks, &lines)
+    } else {
+        String::new()
+    };
     for chunk in &chunks[lines.len()..] {
         lines.push(chunk.text.clone());
         warnings += 1;
@@ -1509,8 +1709,9 @@ fn abandoned(
     JobResult {
         text: compose_through(chunks, &lines),
         warnings,
-        translated,
         stats,
+        finished,
+        unchanged: false,
     }
 }
 
@@ -1521,9 +1722,7 @@ fn compose_through(chunks: &[TextChunk], lines: &[String]) -> String {
 
 /// Byte cap for the reply to `source`.
 fn reply_limit(source: &str) -> usize {
-    source
-        .chars()
-        .count()
+    text_weight(source)
         .saturating_mul(4)
         .saturating_add(100)
         .max(200)
@@ -1532,10 +1731,10 @@ fn reply_limit(source: &str) -> usize {
 
 /// Blocks to translate at the same time: a local model answers one by one.
 fn parallelism(config: &BackendConfig) -> usize {
-    if config.requires_api_key || !config.is_local_endpoint() {
-        REMOTE_PARALLELISM
-    } else {
+    if config.is_local_endpoint() {
         1
+    } else {
+        REMOTE_PARALLELISM
     }
 }
 
@@ -1586,4 +1785,29 @@ fn rewrite_prompt(text: &str, language: &str) -> String {
          grammar, tone and style. Preserve the meaning, Markdown syntax, lists and line \
          breaks. Return only the rewritten text, without explanations or quotes.\n\n{text}"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_retry_time_is_a_number_of_seconds_or_a_date() {
+        let now = UNIX_EPOCH + Duration::from_secs(784_111_777);
+        for (value, seconds) in [
+            ("7", Some(7.0)),
+            (" 1.5 ", Some(1.5)),
+            ("Sun, 06 Nov 1994 08:49:37 GMT", Some(0.0)),
+            ("Sun, 06 Nov 1994 08:49:57 GMT", Some(20.0)),
+            ("Sun, 06 Nov 1994 08:00:00 GMT", Some(0.0)),
+            ("Fri, 01 Mar 1996 00:00:00 GMT", Some(41_526_623.0)),
+            ("-1", None),
+            ("", None),
+            ("soon", None),
+            ("Sun, 06 Nov 1994 08:49 GMT", None),
+        ] {
+            let delay = retry_delay(value, now).map(|delay| delay.as_secs_f64());
+            assert_eq!(delay, seconds, "{value}");
+        }
+    }
 }

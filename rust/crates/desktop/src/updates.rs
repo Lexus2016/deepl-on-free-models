@@ -122,9 +122,10 @@ fn status(pending: &Option<Pending>) -> Status {
 fn has_active_work(state: &AppState) -> bool {
     state.is_translating
         || state.write.in_progress
-        || state.file_job.as_ref().is_some_and(|file| {
-            matches!(file.state.as_str(), "reading" | "translating" | "writing")
-        })
+        || state
+            .file_job
+            .as_ref()
+            .is_some_and(|file| file.would_be_lost())
 }
 
 fn update_error(error: tauri_plugin_updater::Error) -> String {
@@ -216,5 +217,16 @@ mod tests {
                 matches!(phase, "reading" | "translating" | "writing")
             );
         }
+        // A finished document that is not saved would be lost.
+        let mut job = FileJob {
+            state: "done".to_owned(),
+            output: Some("staged.docx".to_owned()),
+            ..FileJob::default()
+        };
+        state.file_job = Some(job.clone());
+        assert!(has_active_work(&state));
+        job.saved_path = Some("saved.docx".to_owned());
+        state.file_job = Some(job);
+        assert!(!has_active_work(&state));
     }
 }
