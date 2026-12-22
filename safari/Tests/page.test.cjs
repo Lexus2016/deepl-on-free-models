@@ -614,7 +614,7 @@ test('an old injected object cannot prevent the new engine from loading / Ста
     await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
     await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
     await command('start');await settled(page);
-    assert.equal((await command('status')).version,'1.0.10');assert.equal(calls.length,1);
+    assert.equal((await command('status')).version,'1.0.11');assert.equal(calls.length,1);
     await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
     await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
     assert.equal(await page.evaluate(()=>__listeners.length),2);
