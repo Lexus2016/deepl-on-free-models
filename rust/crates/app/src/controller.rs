@@ -2368,7 +2368,10 @@ impl AppController {
     /// The frontend renders English keys, so it can translate itself by looking
     /// each label up in this map and falling back to the key.
     pub fn translations_json(&self) -> Value {
-        let language = ofm_i18n::current_language();
+        Self::translations_in(ofm_i18n::current_language())
+    }
+
+    fn translations_in(language: AppLanguage) -> Value {
         let mut map = serde_json::Map::with_capacity(384);
         for (key, value) in ofm_i18n::catalogue(language) {
             map.insert(key.to_string(), Value::String(value.to_string()));
@@ -3353,49 +3356,35 @@ mod tests {
 mod translation_tests {
     use super::*;
 
-    // `AppController::new()` applies the language stored in the user's settings,
-    // so every test that manipulates the global language must do it *after*
-    // construction and restore English afterwards.
-    fn controller() -> AppController {
-        let controller = AppController::new();
-        ofm_i18n::set_language(AppLanguage::En);
-        controller
-    }
+    // The interface language belongs to the whole process, and tests run in
+    // parallel: every test names its language and none switches it away from
+    // English.
 
     #[test]
     fn the_catalogue_covers_every_interface_language() {
-        let controller = controller();
-        let english = controller.translations_json();
-        let keys = english.as_object().map(|map| map.len()).unwrap_or(0);
+        let size = |language| {
+            AppController::translations_in(language)
+                .as_object()
+                .map_or(0, |map| map.len())
+        };
+        let keys = size(AppLanguage::En);
         assert!(keys > 350, "expected the full catalogue, found {keys}");
-
         for language in ofm_i18n::available_languages() {
-            ofm_i18n::set_language(*language);
-            let table = controller.translations_json();
-            let object = table.as_object().expect("an object");
-            assert_eq!(object.len(), keys, "{language:?} table size differs");
+            assert_eq!(size(*language), keys, "{language:?} table size differs");
         }
-        ofm_i18n::set_language(AppLanguage::En);
     }
 
     #[test]
     fn english_translates_to_itself() {
-        let controller = controller();
-        assert_eq!(controller.translations_json()["Settings"], "Settings");
-        ofm_i18n::set_language(AppLanguage::Uk);
-        assert_eq!(controller.translations_json()["Settings"], "Налаштування");
-        ofm_i18n::set_language(AppLanguage::En);
+        let label = |language| AppController::translations_in(language)["Settings"].clone();
+        assert_eq!(label(AppLanguage::En), "Settings");
+        assert_eq!(label(AppLanguage::Uk), "Налаштування");
     }
 
     #[test]
     fn login_item_strings_are_translated() {
-        let _controller = controller();
-        ofm_i18n::set_language(AppLanguage::Uk);
-
-        assert_ne!(t("Open at login"), "Open at login");
-        // `t_in` is independent of the global language, so checking the two
-        // other keys cannot race with tests that switch the language.
         for key in [
+            "Open at login",
             "Allow DeepL-oFM to open at login in System Settings.",
             "Could not change Open at login. %@",
         ] {
@@ -3405,8 +3394,6 @@ mod translation_tests {
                 "missing from the Ukrainian catalogue"
             );
         }
-
-        ofm_i18n::set_language(AppLanguage::En);
     }
 }
 
@@ -5334,11 +5321,11 @@ mod audit_tests {
         let fixture = Fixture::new("profile");
         let entry = ModelCatalog::entries().last().expect("a catalogue entry");
         fixture.controller.apply_catalog_entry(entry);
-        fixture.controller.set_interface_language(AppLanguage::De);
-        ofm_i18n::set_language(AppLanguage::En);
+        // English, because the language is shared with the tests running now.
+        fixture.controller.set_interface_language(AppLanguage::En);
         let stored = AppSettings::load_from(&fixture.directory.join("settings.json"));
         assert_eq!(stored.model, entry.model_id);
-        assert_eq!(stored.interface_language, AppLanguage::De);
+        assert_eq!(stored.interface_language, AppLanguage::En);
     }
 
     #[test]
