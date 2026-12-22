@@ -13,10 +13,10 @@ updater-smoke = []
 [dependencies]
 env_logger.workspace = true
 log.workspace = true
-ofm-config = { version = "2.0.7", path = "../config" }
-ofm-i18n = { version = "2.0.7", path = "../i18n" }
-ofm-platform = { version = "2.0.7", path = "../platform" }
-ofm-app = { version = "2.0.7", path = "../app" }
+ofm-config = { version = "2.0.10", path = "../config" }
+ofm-i18n = { version = "2.0.10", path = "../i18n" }
+ofm-platform = { version = "2.0.10", path = "../platform" }
+ofm-app = { version = "2.0.10", path = "../app" }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.11.6", features = ["tray-icon"] }

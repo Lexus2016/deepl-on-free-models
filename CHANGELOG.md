@@ -4,9 +4,9 @@ All notable changes to DeepL-oFM. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.0.10] (2026-12-22)
 
-All platforms.
+Mac and Windows now share the version number. Mac 2.0.10 (24), Windows 2.0.10, Safari extension 1.0.12, iPhone direct build 2.0.6 (23).
 
 - Correct translations such as "I recommend this restaurant" are no longer rejected, and a real opening word ("Of course, …") is no longer cut off.
 - Finished paragraphs appear at once. After an error or Stop they stay, marked as incomplete; partly translated files can be saved.
@@ -18,7 +18,7 @@ All platforms.
 
 ### Українською
 
-Усі платформи.
+Mac і Windows тепер мають спільний номер версії. Mac 2.0.10 (24), Windows 2.0.10, розширення Safari 1.0.12, пряма збірка iPhone 2.0.6 (23).
 
 - Правильні переклади на кшталт «I recommend this restaurant» більше не відхиляються, а справжнє вступне слово («Звичайно, …») не зникає.
 - Готові абзаци видно одразу. Після помилки або «Зупинити» вони лишаються з позначкою «неповний»; частково перекладений файл можна зберегти.
