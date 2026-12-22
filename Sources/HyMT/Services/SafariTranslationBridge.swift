@@ -2,9 +2,12 @@ import Foundation
 
 /// Native-only boundary: browser messages never supply credentials or server URLs.
 /// Захищена межа: повідомлення браузера не задають ключі чи адреси сервера.
-struct SafariTranslationBridge {
+struct SafariTranslationBridge: @unchecked Sendable {
     let loadConfiguration: () -> IOSTranslationConfiguration?
     var service = TranslationService()
+    /// One answer may take this long; a local model may still have to load.
+    /// Скільки чекаємо одну відповідь; локальна модель може ще завантажуватися.
+    var attemptLimit: @Sendable (BackendConfig) -> Duration = { .seconds($0.isLocalEndpoint ? 120 : 30) }
 
     func handle(_ message: [String: Any]) async -> [String: Any] {
         guard let configuration = loadConfiguration() else {
@@ -71,7 +74,12 @@ struct SafariTranslationBridge {
         var lastUsedFallback = false
         var routeErrors: [Bool: String] = [:]
         var retryAfter: TimeInterval?
+        // An unusable answer to one fragment says nothing about the provider:
+        // ask the other one once, but do not move the whole page to it.
+        // Непридатна відповідь на один фрагмент не означає, що сервіс не працює.
+        var rejectedByModel = false
         for useFallback in routes {
+            if rejectedByModel, routeErrors[useFallback] != nil { continue }
             if Task.isCancelled { return ["error": "cancelled"] }
             let config = useFallback ? fallback! : configuration.backend
             guard Self.ready(config) else { continue }
@@ -80,16 +88,20 @@ struct SafariTranslationBridge {
             do {
                 var remoteConfig = config
                 remoteConfig.preferLocalTranslation = false
-                let translatedRuns: [String]
-                if runs.count > 1 { translatedRuns = try await service.translateWebpageRuns(runs, target: target, config: remoteConfig) }
-                else { translatedRuns = [try await translated(text, target: target, config: remoteConfig).text] }
-                return ["text": translatedRuns.joined(), "runs": translatedRuns, "local": false, "usingFallback": useFallback,
-                        "fallbackRequests": useFallback ? count : 0,
+                let request = remoteConfig
+                let translatedRuns = try await Self.limited(to: attemptLimit(config)) {
+                    if runs.count > 1 { return try await service.translateWebpageRuns(runs, target: target, config: request) }
+                    return [try await translated(text, target: target, config: request).text]
+                }
+                let sticky = rejectedByModel ? startWithFallback : useFallback
+                return ["text": translatedRuns.joined(), "runs": translatedRuns, "local": false, "usingFallback": sticky,
+                        "fallbackRequests": sticky ? count : 0,
                         "provider": useFallback ? fallbackTitle : configuration.provider.title]
             } catch {
                 lastError = error
                 if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled { return ["error": "cancelled"] }
                 routeErrors[useFallback] = Self.errorCode(for: error)
+                if routeErrors[useFallback] == "translation" { rejectedByModel = true }
                 if let error = error as? TranslationError, case .rateLimited(let delay) = error,
                    let delay, delay.isFinite, delay >= 0 {
                     retryAfter = max(retryAfter ?? 0, delay)
@@ -106,11 +118,26 @@ struct SafariTranslationBridge {
         }
         if let retryAfter { result["retryAfter"] = retryAfter }
         if fallback != nil || message["useFallback"] as? Bool == true {
-            result["usingFallback"] = lastUsedFallback
-            result["fallbackRequests"] = lastUsedFallback ? count : 0
+            let sticky = rejectedByModel ? startWithFallback : lastUsedFallback
+            result["usingFallback"] = sticky
+            result["fallbackRequests"] = sticky ? count : 0
             result["provider"] = lastUsedFallback ? fallbackTitle : configuration.provider.title
         }
         return result
+    }
+
+    private static func limited<T: Sendable>(
+        to limit: Duration, _ work: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            defer { group.cancelAll() }
+            group.addTask(operation: work)
+            group.addTask {
+                try await Task.sleep(for: limit)
+                throw TranslationError.timedOut
+            }
+            return try await group.next()!
+        }
     }
 
     private static func ready(_ config: BackendConfig) -> Bool {
@@ -132,6 +159,7 @@ struct SafariTranslationBridge {
         switch error {
         case .emptyResponse, .degenerateResponse: return "translation"
         case .rateLimited: return "rateLimited"
+        case .timedOut: return "timeout"
         case .missingAPIKey, .emptyModel, .invalidURL, .modelNotFound: return "setup"
         case .http(let code):
             if code == 429 { return "rateLimited" }

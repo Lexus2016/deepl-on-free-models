@@ -144,6 +144,11 @@ enum L10n {
     // MARK: - Tables
 
     private static let ukrainian: [String: String] = [
+        "The model did not answer in time. It may still be loading; try again.": "Модель не відповіла вчасно. Можливо, вона ще завантажується; спробуйте ще раз.",
+        "The translation is incomplete.": "Переклад неповний.",
+        "Translation stopped.": "Переклад зупинено.",
+        "Discard the unsaved translation?": "Відкинути незбережений переклад?",
+        "Discard": "Відкинути",
         "Install extension in Safari": "Встановити розширення в Safari",
         "Safari extension": "Розширення Safari",
         "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "Розширення вже входить до DeepL-oFM. Увімкніть його в Safari, щоб перекладати вебсторінки.",
@@ -494,6 +499,11 @@ enum L10n {
     ]
 
     private static let russian: [String: String] = [
+        "The model did not answer in time. It may still be loading; try again.": "Модель не ответила вовремя. Возможно, она ещё загружается; попробуйте ещё раз.",
+        "The translation is incomplete.": "Перевод неполный.",
+        "Translation stopped.": "Перевод остановлен.",
+        "Discard the unsaved translation?": "Отбросить несохранённый перевод?",
+        "Discard": "Отбросить",
         "Install extension in Safari": "Установить расширение в Safari",
         "Safari extension": "Расширение Safari",
         "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "Расширение уже входит в DeepL-oFM. Включите его в Safari для перевода веб-страниц.",
@@ -845,6 +855,11 @@ enum L10n {
 
 
     private static let german: [String: String] = [
+        "The model did not answer in time. It may still be loading; try again.": "Das Modell hat nicht rechtzeitig geantwortet. Möglicherweise wird es noch geladen; versuchen Sie es erneut.",
+        "The translation is incomplete.": "Die Übersetzung ist unvollständig.",
+        "Translation stopped.": "Übersetzung angehalten.",
+        "Discard the unsaved translation?": "Nicht gespeicherte Übersetzung verwerfen?",
+        "Discard": "Verwerfen",
         "Install extension in Safari": "Erweiterung in Safari installieren",
         "Safari extension": "Safari-Erweiterung",
         "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "Die Erweiterung ist bereits in DeepL-oFM enthalten. Aktiviere sie in Safari, um Webseiten zu übersetzen.",
@@ -1174,6 +1189,11 @@ enum L10n {
     ]
 
     private static let french: [String: String] = [
+        "The model did not answer in time. It may still be loading; try again.": "Le modèle n’a pas répondu à temps. Il est peut-être encore en cours de chargement ; réessayez.",
+        "The translation is incomplete.": "La traduction est incomplète.",
+        "Translation stopped.": "Traduction arrêtée.",
+        "Discard the unsaved translation?": "Abandonner la traduction non enregistrée ?",
+        "Discard": "Abandonner",
         "Install extension in Safari": "Installer l’extension dans Safari",
         "Safari extension": "Extension Safari",
         "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "L’extension est déjà incluse dans DeepL-oFM. Activez-la dans Safari pour traduire les pages web.",
@@ -1503,6 +1523,11 @@ enum L10n {
     ]
 
     private static let spanish: [String: String] = [
+        "The model did not answer in time. It may still be loading; try again.": "El modelo no respondió a tiempo. Puede que aún se esté cargando; inténtelo de nuevo.",
+        "The translation is incomplete.": "La traducción está incompleta.",
+        "Translation stopped.": "Traducción detenida.",
+        "Discard the unsaved translation?": "¿Descartar la traducción no guardada?",
+        "Discard": "Descartar",
         "Install extension in Safari": "Instalar extensión en Safari",
         "Safari extension": "Extensión de Safari",
         "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "La extensión ya está incluida en DeepL-oFM. Actívala en Safari para traducir páginas web.",
@@ -1832,6 +1857,11 @@ enum L10n {
     ]
 
     private static let polish: [String: String] = [
+        "The model did not answer in time. It may still be loading; try again.": "Model nie odpowiedział na czas. Być może nadal się ładuje; spróbuj ponownie.",
+        "The translation is incomplete.": "Tłumaczenie jest niepełne.",
+        "Translation stopped.": "Tłumaczenie zatrzymane.",
+        "Discard the unsaved translation?": "Odrzucić niezapisane tłumaczenie?",
+        "Discard": "Odrzuć",
         "Install extension in Safari": "Zainstaluj rozszerzenie w Safari",
         "Safari extension": "Rozszerzenie Safari",
         "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "Rozszerzenie jest już częścią DeepL-oFM. Włącz je w Safari, aby tłumaczyć strony internetowe.",
@@ -2161,6 +2191,11 @@ enum L10n {
     ]
 
     private static let portuguese: [String: String] = [
+        "The model did not answer in time. It may still be loading; try again.": "O modelo não respondeu a tempo. Pode ainda estar a carregar; tente novamente.",
+        "The translation is incomplete.": "A tradução está incompleta.",
+        "Translation stopped.": "Tradução interrompida.",
+        "Discard the unsaved translation?": "Descartar a tradução não guardada?",
+        "Discard": "Descartar",
         "Install extension in Safari": "Instalar extensão no Safari",
         "Safari extension": "Extensão do Safari",
         "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "A extensão já está incluída no DeepL-oFM. Ative-a no Safari para traduzir páginas web.",
@@ -2490,6 +2525,11 @@ enum L10n {
     ]
 
     private static let italian: [String: String] = [
+        "The model did not answer in time. It may still be loading; try again.": "Il modello non ha risposto in tempo. Forse è ancora in caricamento; riprova.",
+        "The translation is incomplete.": "La traduzione è incompleta.",
+        "Translation stopped.": "Traduzione interrotta.",
+        "Discard the unsaved translation?": "Eliminare la traduzione non salvata?",
+        "Discard": "Elimina",
         "Install extension in Safari": "Installa estensione in Safari",
         "Safari extension": "Estensione Safari",
         "The extension is already included in DeepL-oFM. Enable it in Safari to translate webpages.": "L’estensione è già inclusa in DeepL-oFM. Attivala in Safari per tradurre le pagine web.",

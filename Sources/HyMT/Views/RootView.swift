@@ -273,9 +273,23 @@ struct StatusBar: View {
 
             Spacer(minLength: 12)
 
-            Text(L10n.format("%@ — translate clipboard", language, app.settings.hotKey.displayString(language)))
-                .font(.system(size: 11))
-                .foregroundStyle(Theme.tertiary)
+            if let problem = app.hotKeyProblem {
+                Button {
+                    app.tab = .settings
+                } label: {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.danger)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .help(problem)
+                .accessibilityIdentifier("hotkey-problem")
+            } else {
+                Text(L10n.format("%@ — translate clipboard", language, app.settings.hotKey.displayString(language)))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.tertiary)
+            }
 
             Spacer(minLength: 12)
 

@@ -145,10 +145,69 @@ enum DocumentTranslator {
     }
 
     static func readText(_ url: URL) throws -> String {
-        if let value = try? String(contentsOf: url, encoding: .utf8) { return value }
-        if let value = try? String(contentsOf: url, encoding: .utf16) { return value }
-        if let value = try? String(contentsOf: url, encoding: .isoLatin1) { return value }
+        guard let data = try? Data(contentsOf: url) else { throw DocumentError.unreadable }
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            if let value = String(data: data, encoding: .utf16) { return value }
+        }
+        // Almost any bytes decode as UTF-16, so without a byte order mark it
+        // needs evidence: zero bytes on one side of the pairs.
+        let sample = data.prefix(4096)
+        let zeros = sample.enumerated().filter { $0.element == 0 }
+        if zeros.count * 5 > sample.count {
+            let odd = zeros.lazy.filter { $0.offset % 2 == 1 }.count
+            if let value = String(data: data, encoding: odd * 2 > zeros.count ? .utf16LittleEndian : .utf16BigEndian) {
+                return value
+            }
+        }
+        if let value = String(data: data, encoding: .utf8) {
+            return value.hasPrefix("\u{FEFF}") ? String(value.dropFirst()) : value
+        }
+        // Old Windows files carry no label. Cyrillic letters come as whole
+        // words of high bytes, accented Latin letters stand alone.
+        var high = 0, adjacent = 0, previousHigh = false
+        for byte in data.prefix(65_536) {
+            // і, ї, є, ґ, ё and their capitals sit below the main alphabet.
+            let isHigh = byte >= 0xC0 || [0xA5, 0xA8, 0xAA, 0xAF, 0xB2, 0xB3, 0xB4, 0xB8, 0xBA, 0xBF].contains(byte)
+            if isHigh {
+                high += 1
+                if previousHigh { adjacent += 1 }
+            }
+            previousHigh = isHigh
+        }
+        let encodings: [String.Encoding] = adjacent * 2 > high
+            ? [.windowsCP1251, .isoLatin1] : [.windowsCP1252, .isoLatin1]
+        for encoding in encodings {
+            if let value = String(data: data, encoding: encoding) { return value }
+        }
         throw DocumentError.unreadable
+    }
+
+    /// Fits the answer limit of 4096 tokens with a wide margin.
+    static let maxUnitCharacters = 2000
+
+    /// Cuts an overlong paragraph at a line break, a sentence end or a space.
+    private static func bounded(_ text: Substring) -> [(String, Bool)] {
+        var result: [(String, Bool)] = []
+        var rest = text
+        while let limit = rest.index(rest.startIndex, offsetBy: maxUnitCharacters, limitedBy: rest.endIndex),
+              limit < rest.endIndex {
+            let window = rest[..<limit]
+            let cut = window.lastIndex(where: \.isNewline)
+                ?? window.indices.dropLast().last(where: {
+                    ".!?…。！？".contains(window[$0]) && (window[window.index(after: $0)].isWhitespace || "。！？".contains(window[$0]))
+                }).map { window.index(after: $0) }
+                ?? window.lastIndex(where: \.isWhitespace)
+            let end = cut.flatMap { $0 > rest.startIndex ? $0 : nil } ?? limit
+            result.append((String(rest[..<end]), true))
+            rest = rest[end...]
+            let gap = rest.prefix(while: \.isWhitespace)
+            if !gap.isEmpty {
+                result.append((String(gap), false))
+                rest = rest[gap.endIndex...]
+            }
+        }
+        if !rest.isEmpty { result.append((String(rest), true)) }
+        return result
     }
 
     static func textUnits(in text: String, markdown: Bool) -> [(text: String, translate: Bool)] {
@@ -161,7 +220,7 @@ enum DocumentTranslator {
         func flushParagraph() {
             guard let start = paragraphStart else { return }
             if cursor < start { units.append((String(text[cursor..<start]), false)) }
-            units.append((String(text[start..<paragraphEnd]), true))
+            units.append(contentsOf: bounded(text[start..<paragraphEnd]))
             cursor = paragraphEnd
             paragraphStart = nil
         }

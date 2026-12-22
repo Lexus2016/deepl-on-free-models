@@ -165,7 +165,9 @@ struct FilesView: View {
                 finishedCard
 
             case .failed(let message):
-                errorCard(message)
+                errorCard(store.isIncomplete
+                    ? message + " " + L10n.t("The translation is incomplete.", language) : message)
+                if store.isIncomplete { saveRow }
             }
         }
         .padding(18)
@@ -268,7 +270,7 @@ struct FilesView: View {
             }
 
             Button(L10n.t("Stop", language)) {
-                store.cancel()
+                store.stop(language: language)
             }
             .buttonStyle(.plain)
             .font(.system(size: 12, weight: .semibold))
@@ -304,6 +306,12 @@ struct FilesView: View {
                 .foregroundStyle(Theme.warning)
             }
 
+            saveRow
+        }
+    }
+
+    private var saveRow: some View {
+        VStack(alignment: .leading, spacing: 12) {
             if let error = store.saveError {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(Theme.warning)
@@ -383,7 +391,7 @@ struct FilesView: View {
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard !store.isSaving, let provider = providers.first else { return false }
+        guard !store.isSaving, !store.isWorking, let provider = providers.first else { return false }
         provider.loadItem(
             forTypeIdentifier: UTType.fileURL.identifier,
             options: nil
@@ -398,7 +406,7 @@ struct FilesView: View {
             }
             guard let url else { return }
             DispatchQueue.main.async {
-                store.select(url: url, language: language)
+                store.replaceFile(with: url, language: language)
             }
         }
         return true

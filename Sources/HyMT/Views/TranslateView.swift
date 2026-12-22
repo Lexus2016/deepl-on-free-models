@@ -497,7 +497,7 @@ struct TargetPane: View {
                                     .font(.system(size: 12.5))
                                     .foregroundStyle(Theme.tertiary)
                             }
-                            Button(L10n.t("Stop", language)) { app.cancelTranslation() }
+                            Button(L10n.t("Stop", language)) { app.stopTranslation() }
                                 .accessibilityIdentifier("stop-translation")
                         } else if app.errorMessage != nil {
                             Image(systemName: "exclamationmark.triangle")
@@ -553,7 +553,37 @@ struct TargetPane: View {
                     }
                 }
 
-                if let error = app.errorMessage {
+                if app.isTranslating, !app.translatedText.isEmpty {
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 10) {
+                            ProgressView(
+                                value: Double(app.translationCompleted),
+                                total: Double(max(app.translationTotal, 1))
+                            )
+                            .progressViewStyle(.linear)
+                            .tint(Theme.accent)
+                            Text(L10n.format(
+                                "Translating… %d of %d",
+                                language,
+                                app.translationCompleted,
+                                app.translationTotal
+                            ))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.secondary)
+                            .monospacedDigit()
+                            .fixedSize()
+                            Button(L10n.t("Stop", language)) { app.stopTranslation() }
+                                .accessibilityIdentifier("stop-translation")
+                        }
+                        .padding(11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Theme.chromeRaised)
+                        )
+                        .padding(12)
+                    }
+                } else if let error = app.resultNotice {
                     VStack {
                         Spacer()
                         HStack(alignment: .top, spacing: 9) {

@@ -63,6 +63,10 @@ struct SourceTextEditor: NSViewRepresentable {
         return scrollView
     }
 
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        coordinator.undoManager.removeAllActions()
+    }
+
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? SourceTextView else { return }
         context.coordinator.text = $text
@@ -70,9 +74,15 @@ struct SourceTextEditor: NSViewRepresentable {
 
         if textView.string != text {
             let selection = textView.selectedRange()
-            textView.string = text
+            // Setting `string` leaves undo steps that point into the old text
+            // and ⌘Z then throws. An edit through the text system keeps the
+            // history valid, so ⌘Z also brings back a cleared text.
+            textView.unmarkText()
+            textView.breakUndoCoalescing()
+            textView.insertText(text, replacementRange: NSRange(location: 0, length: (textView.string as NSString).length))
+            textView.breakUndoCoalescing()
             applyBaseAttributes(to: textView)
-            let length = (text as NSString).length
+            let length = (textView.string as NSString).length
             textView.setSelectedRange(
                 NSRange(location: min(selection.location, length), length: 0)
             )
@@ -106,9 +116,24 @@ struct SourceTextEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
         weak var textView: NSTextView?
+        /// The window's manager would outlive this editor and keep its steps.
+        let undoManager = UndoManager()
+
+        func undoManager(for view: NSTextView) -> UndoManager? { undoManager }
 
         init(text: Binding<String>) {
             self.text = text
+            super.init()
+            // Undoing a programmatic change does not call `textDidChange`, and
+            // the next view update would then write the old value back.
+            for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+                NotificationCenter.default.addObserver(self, selector: #selector(syncText), name: name, object: undoManager)
+            }
+        }
+
+        @objc private func syncText() {
+            guard let textView, text.wrappedValue != textView.string else { return }
+            text.wrappedValue = textView.string
         }
 
         func textDidChange(_ notification: Notification) {

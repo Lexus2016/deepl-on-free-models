@@ -65,6 +65,8 @@ final class AppState: NSObject, ObservableObject {
     @Published var translationCompleted: Int = 0
     @Published var translationTotal: Int = 0
     @Published var translationWarningCount: Int = 0
+    /// The result pane holds only the part that was ready before an error or Stop.
+    @Published var translationIncomplete = false
     @Published var errorMessage: String?
     @Published var tokensPerSecond: Double?
     @Published var lastDurationMs: Int?
@@ -125,7 +127,7 @@ final class AppState: NSObject, ObservableObject {
     let history: HistoryStore
     private(set) var updaterController: SPUStandardUpdaterController!
 
-    private let translator = TranslationService()
+    private let translator: TranslationService
     private let hotKeys = HotKeyManager()
     private var translationTask: Task<Void, Never>?
     private var debounceTask: Task<Void, Never>?
@@ -153,15 +155,25 @@ final class AppState: NSObject, ObservableObject {
     private var didActivateWindow = false
     private var selectionService: SelectionTranslationService?
 
-    override init() {
-        let settings = AppSettings()
+    override convenience init() {
+        self.init(settings: AppSettings(), history: HistoryStore(), translator: TranslationService())
+    }
+
+    /// Tests pass their own stores and leave the system integration out:
+    /// shortcuts, menu bar, Services and the updater belong to the real app.
+    init(settings: AppSettings, history: HistoryStore, translator: TranslationService, integrated: Bool = true) {
         self.settings = settings
-        self.history = HistoryStore()
+        self.history = history
+        self.translator = translator
         self.sourceLanguage = Language.with(code: settings.lastSourceCode) ?? .auto
         self.targetLanguage = Language.with(code: settings.lastTargetCode) ?? Language.with(code: "en") ?? .auto
         self.style = settings.lastStyle
         self.tone = settings.lastTone
         super.init()
+        guard integrated else {
+            configureBindings()
+            return
+        }
         updaterController = SPUStandardUpdaterController(
             startingUpdater: true,
             updaterDelegate: self,
@@ -403,13 +415,14 @@ extension AppState {
         if translationTotal != 0 { translationTotal = 0 }
         if translationWarningCount != 0 { translationWarningCount = 0 }
         if usingFallback { usingFallback = false }
+        if translationIncomplete { translationIncomplete = false }
     }
 
     func translate(force: Bool) {
         let trimmed = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            translatedText = ""
-            isTranslating = false
+            cancelTranslation()
+            resetTranslationResult()
             return
         }
 
@@ -485,12 +498,14 @@ extension AppState {
                     } catch {
                         guard self.currentGeneration == generation, !Task.isCancelled else { return }
                         self.isTranslating = false
+                        self.translationIncomplete = !self.translatedText.isEmpty
                         self.usingFallback = false
                         self.presentTranslationError(error, generation: generation)
                         return
                     }
                 } else {
                     self.isTranslating = false
+                    self.translationIncomplete = !self.translatedText.isEmpty
                     self.presentTranslationError(primaryError, generation: generation)
                     return
                 }
@@ -499,6 +514,7 @@ extension AppState {
             guard !Task.isCancelled, self.currentGeneration == generation else { return }
             let duration = result.duration
             self.translatedText = result.text
+            self.translationIncomplete = false
             self.translationCompleted = self.translationTotal
             self.translationWarningCount = result.warnings
             self.debugLog("Translation finished in \(duration) ms.")
@@ -556,6 +572,19 @@ extension AppState {
         var buffer = ""
         var warnings = 0
         var localEngine: String?
+        // Finished lines appear at once, but the rendered preview is rebuilt
+        // from scratch each time, so a fast provider must not redraw it constantly.
+        var refresh: Task<Void, Never>?
+        func show() {
+            guard currentGeneration == generation else { return }
+            let partial = OutputSanitizer.clean(buffer)
+            // A fallback starts over: keep the longer text of the first provider for now.
+            if partial.count > translatedText.count { translatedText = partial }
+        }
+        defer {
+            refresh?.cancel()
+            show()
+        }
         for try await event in stream {
             if Task.isCancelled || currentGeneration != generation {
                 throw CancellationError()
@@ -565,6 +594,14 @@ extension AppState {
                 localEngine = title
             case .chunk(let piece):
                 buffer += piece
+                if refresh == nil {
+                    refresh = Task {
+                        try? await Task.sleep(for: .milliseconds(150))
+                        guard !Task.isCancelled else { return }
+                        refresh = nil
+                        show()
+                    }
+                }
             case .stats(let tps):
                 tokensPerSecond = tps
             case .progress(let completed, let total):
@@ -598,6 +635,13 @@ extension AppState {
         }
     }
 
+    /// Why the result is missing or not complete.
+    var resultNotice: String? {
+        guard translationIncomplete else { return errorMessage }
+        let note = L10n.t("The translation is incomplete.", settings.interfaceLanguage)
+        return errorMessage.map { $0 + " " + note } ?? note
+    }
+
     private func retranslateIfPossible() {
         guard !suppressRetranslation else { return }
         guard !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -609,6 +653,13 @@ extension AppState {
         debounceTask?.cancel()
         currentGeneration = UUID()
         if isTranslating { isTranslating = false }
+    }
+
+    /// Stop on the user's request: the lines that are ready stay on screen.
+    func stopTranslation() {
+        guard isTranslating else { return }
+        cancelTranslation()
+        translationIncomplete = !translatedText.isEmpty
     }
 
     func clearSource() {
@@ -629,9 +680,12 @@ extension AppState {
         }
         guard detected != .auto else { return }
 
+        // Half of a translation must not replace the original text.
+        let partial = isTranslating || translationIncomplete
+        cancelTranslation()
         suppressRetranslation = true
         let oldSource = sourceText
-        let oldTranslation = translatedText
+        let oldTranslation = partial ? "" : translatedText
         let oldTarget = targetLanguage
 
         targetLanguage = detected
@@ -661,15 +715,11 @@ extension AppState {
     }
 
     private func translateReceivedText(_ text: String) {
+        cancelTranslation()
         showWindow()
         tab = .translate
-        suppressRetranslation = true
         sourceText = text
-        translatedText = ""
-        errorMessage = nil
-        lastDurationMs = nil
-        tokensPerSecond = nil
-        suppressRetranslation = false
+        resetTranslationResult()
         detectedLanguage = sourceLanguage == .auto ? Language.detect(text, preferred: settings.interfaceLanguage) : nil
         translate(force: true)
     }
@@ -684,6 +734,32 @@ extension AppState {
             ClipboardWriter.copyPlain(MarkdownRenderer.plainText(text))
         case .markdown:
             ClipboardWriter.copyPlain(text)
+        }
+    }
+
+    // MARK: - Shortcuts that follow the open tab
+
+    func runPrimaryAction() {
+        switch tab {
+        case .translate:
+            translate(force: true)
+        case .write:
+            if !write.isWorking { write.improve(settings: settings, interfaceLanguage: settings.interfaceLanguage) }
+        case .files:
+            if files.selectedURL != nil, !files.isWorking, files.state != .finished {
+                files.translate(settings: settings, language: settings.interfaceLanguage)
+            }
+        case .history, .settings:
+            break
+        }
+    }
+
+    func copyResult() {
+        switch tab {
+        case .write:
+            if !write.resultText.isEmpty { ClipboardWriter.copy(write.resultText) }
+        default:
+            copyTranslation()
         }
     }
 
@@ -757,6 +833,9 @@ extension AppState {
     }
 
     func loadHistory(_ entry: HistoryEntry) {
+        cancelTranslation()
+        resetTranslationResult()
+        lastCompletedKey = nil
         suppressRetranslation = true
         sourceLanguage = Language.with(code: entry.sourceCode) ?? .auto
         targetLanguage = Language.with(code: entry.targetCode) ?? targetLanguage
@@ -764,9 +843,7 @@ extension AppState {
         tone = entry.tone
         sourceText = entry.sourceText
         translatedText = entry.translatedText
-        errorMessage = nil
         lastDurationMs = entry.durationMs
-        tokensPerSecond = nil
         suppressRetranslation = false
         detectedLanguage = sourceLanguage == .auto ? Language.detect(entry.sourceText, preferred: settings.interfaceLanguage) : nil
         tab = .translate
@@ -960,8 +1037,7 @@ extension AppState {
         guard AXIsProcessTrusted() else {
             accessibilityGranted = false
             promptAccessibility()
-            showWindow()
-            errorMessage = L10n.t("Accessibility access is required to copy the selected text.", language)
+            presentSelectionError(L10n.t("Accessibility access is required to copy the selected text.", language))
             return
         }
 
@@ -987,16 +1063,22 @@ extension AppState {
             }
 
             guard let text = captured else {
-                self.showWindow()
-                self.errorMessage = L10n.t(
+                self.presentSelectionError(L10n.t(
                     "Could not copy the selected text. Check Accessibility access.",
                     self.settings.interfaceLanguage
-                )
+                ))
                 return
             }
 
             self.translateReceivedText(text)
         }
+    }
+
+    private func presentSelectionError(_ message: String) {
+        showWindow()
+        // The error is shown in the result pane, whatever tab was open.
+        tab = .translate
+        errorMessage = message
     }
 
     private func postCommandC() {
@@ -1034,8 +1116,11 @@ extension AppState {
     // MARK: - Hot key and menu bar
 
     private func configureBindings() {
+        // @Published announces a value before it is stored; the handlers below
+        // read the settings, so they run after the change.
         settings.$interfaceLanguage
             .dropFirst()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.registerHotKeys()
                 self?.refreshAccessibility()
@@ -1060,10 +1145,16 @@ extension AppState {
 
         settings.$showInDock
             .dropFirst()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.applyActivationPolicy()
                 self?.objectWillChange.send()
             }
+            .store(in: &cancellables)
+
+        // The menu commands depend on the state of the other two tabs.
+        files.objectWillChange.merge(with: write.objectWillChange)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
 
         settings.$keepHistory
@@ -1122,6 +1213,13 @@ extension AppState {
             .dropFirst()
             .sink { [weak self] _ in self?.scheduleProbe() }
             .store(in: &cancellables)
+    }
+
+    /// A shortcut that does nothing must be visible outside Settings too.
+    var hotKeyProblem: String? {
+        if !hotKeyActive, !hotKeyMessage.isEmpty { return hotKeyMessage }
+        if !selectionHotKeyActive, !selectionHotKeyMessage.isEmpty { return selectionHotKeyMessage }
+        return nil
     }
 
     func setHotKey(_ combo: KeyCombo, forSelection: Bool) {

@@ -1,6 +1,10 @@
 import AppKit
 import Carbon.HIToolbox
 
+extension Notification.Name {
+    static let hotKeyPressedWhileRecording = Notification.Name("ua.admin.hymt.hotKeyPressedWhileRecording")
+}
+
 private var sharedHotKeyManager: HotKeyManager?
 
 private func hotKeyEventHandler(
@@ -38,6 +42,8 @@ final class HotKeyManager {
     private var registrations: [UInt32: Registration] = [:]
     private var handlerRef: EventHandlerRef?
     private var nextEventID: UInt32 = 1
+    /// Set while Settings records a shortcut, which may be one of our own.
+    static var isRecording = false
     private let signature: OSType = 0x48594D54
 
     init() {
@@ -92,7 +98,12 @@ final class HotKeyManager {
     }
 
     fileprivate func fire(_ id: UInt32) {
-        registrations.values.first(where: { $0.eventID == id })?.action()
+        guard let registration = registrations.values.first(where: { $0.eventID == id }) else { return }
+        if Self.isRecording {
+            NotificationCenter.default.post(name: .hotKeyPressedWhileRecording, object: registration.combo)
+        } else {
+            registration.action()
+        }
     }
 
     private func ensureHandler() {
