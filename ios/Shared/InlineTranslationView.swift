@@ -126,22 +126,31 @@ struct InlineTranslationView: View {
         .onDisappear { model.cancel() }
     }
 
+    /// A partial translation must not overwrite the user's text.
+    /// Частковий переклад не має замінювати текст користувача.
+    private var canReplace: Bool { model.warningCount == 0 && !model.isTranslating && !model.isIncomplete }
+
     private var result: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if model.isIncomplete {
+                Label(L10n.t("The translation is incomplete.", language), systemImage: "exclamationmark.triangle")
+                    .font(.subheadline)
+                    .accessibilityIdentifier("shared-incomplete-translation")
+            }
             Text(model.renderedText)
                 .textSelection(.enabled)
                 .accessibilityIdentifier("shared-translation-result")
             HStack {
                 Button {
-                    UIPasteboard.general.string = model.plainText
+                    UIPasteboard.general.string = model.faithfulText
                     copied = true
                 } label: {
                     Label(L10n.t("Copy", language), systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
                 .accessibilityIdentifier("shared-copy-translation")
-                if let onReplace, model.warningCount == 0 {
+                if let onReplace, canReplace {
                     Button(L10n.t("Replace with translation", language)) {
-                        onReplace(model.plainText)
+                        onReplace(IOSMarkdown.withEdges(of: sourceText, model.faithfulText))
                     }
                 }
             }

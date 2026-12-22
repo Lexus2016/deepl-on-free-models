@@ -143,6 +143,20 @@ final class StabilityTests: XCTestCase {
         XCTAssertEqual(result.text, "- Fruit\n  - Apples")
     }
 
+    func testClosedKeepAliveConnectionIsRetriedOnce() async throws {
+        ScriptedProvider.reset { _ in ScriptedProvider.prompts.count == 1 ? ScriptedProvider.lostConnection : "Good morning." }
+        let result = try await translate("Guten Morgen.", to: "en")
+        XCTAssertEqual(result.text, "Good morning.")
+        XCTAssertEqual(ScriptedProvider.prompts.count, 2)
+
+        ScriptedProvider.reset { _ in ScriptedProvider.lostConnection }
+        do {
+            _ = try await translate("Guten Morgen.", to: "en")
+            XCTFail("The failure must be reported")
+        } catch TranslationError.connection {}
+        XCTAssertEqual(ScriptedProvider.prompts.count, 2)
+    }
+
     func testLocalEndpointsAreRecognised() {
         for url in ["http://127.0.0.1:11434", "http://localhost:1234/v1", "http://192.168.1.5:8080", "http://10.0.0.2",
                     "http://172.20.0.1", "http://mac-studio.local:11434", "http://nas:11434"] {
@@ -484,6 +498,7 @@ private final class ScriptedProvider: URLProtocol {
     private static var recorded: [String] = []
     private static var answer: (String) -> String? = { _ in nil }
 
+    static let lostConnection = "<connection lost>"
     static var prompts: [String] { lock.withLock { recorded } }
 
     static func reset(_ answer: @escaping (String) -> String? = { _ in nil }) {
@@ -514,6 +529,10 @@ private final class ScriptedProvider: URLProtocol {
         }
         DispatchQueue.global().async { [self] in
             let text = answer(prompt)
+            if text == Self.lostConnection {
+                client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+                return
+            }
             let response = HTTPURLResponse(url: request.url!, statusCode: text == nil ? 403 : 200,
                                            httpVersion: "HTTP/1.1", headerFields: nil)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

@@ -56,8 +56,10 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .onChange(of: model.translatedText) { _, text in
-                    guard !text.isEmpty else { return }
+                // Once per result: later parts must not pull the reader back to the top.
+                // Один раз на результат: нові частини не мають повертати читача догори.
+                .onChange(of: model.translatedText.isEmpty) { _, isEmpty in
+                    guard !isEmpty else { return }
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                         reader.scrollTo("translation-result", anchor: .top)
                     }
@@ -220,7 +222,7 @@ struct ContentView: View {
         let target = settings.targetCode
         guard let original = source == "auto" ? model.detected : Language.with(code: source),
               original.code != target else { return }
-        let previousResult = model.translatedText
+        let previousResult = model.isTranslating || model.isIncomplete ? "" : model.translatedText
         sourceCode = target
         settings.targetCode = original.code
         if !previousResult.isEmpty { model.sourceText = previousResult }
@@ -232,7 +234,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(L10n.t("Source", language))
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(IOSTheme.secondary)
                 Spacer()
                 if sourceFocused {
@@ -347,7 +349,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text(L10n.t("Result", language))
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(IOSTheme.secondary)
 
                 Spacer()
@@ -390,22 +392,12 @@ struct ContentView: View {
                         .fill(IOSTheme.raised.opacity(0.6))
                 )
 
+            if model.isIncomplete {
+                IOSNotice(text: L10n.t("The translation is incomplete.", language))
+                    .accessibilityIdentifier("incomplete-translation")
+            }
             if let error = model.errorMessage {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(IOSTheme.warning)
-                    Text(error)
-                        .font(.system(size: 12))
-                        .foregroundStyle(IOSTheme.text.opacity(0.9))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color(hex: 0x2A1A1C))
-                )
+                IOSNotice(text: error)
             }
 
             HStack(spacing: 10) {
@@ -418,7 +410,7 @@ struct ContentView: View {
                 }
                 Spacer()
             }
-            .font(.system(size: 11))
+            .font(.caption2)
             .foregroundStyle(IOSTheme.tertiary)
         }
         .padding(12)

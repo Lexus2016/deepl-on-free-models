@@ -28,6 +28,7 @@ targets:
       - path: ../Sources/HyMT/Services/AppleTranslationEngine.swift
       - path: ../Sources/HyMT/Services/TranslationService.swift
       - path: ../Sources/HyMT/Services/SafariTranslationBridge.swift
+      - path: ../safari/Native/SafariRequests.swift
       - path: ../Sources/HyMT/Services/HistoryStore.swift
       - path: ../Sources/HyMT/Services/WriteStore.swift
       - path: ../Sources/HyMT/Support/Keychain.swift

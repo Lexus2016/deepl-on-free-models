@@ -17,6 +17,20 @@ After a short request limit, the page keeps completed text, shows a countdown an
 Захищені назви моделей, адреси, електронна пошта й числові комірки зберігаються без запиту на переклад. Звичайний текст, як і раніше, потребує перевіреного перекладу.
 Після короткого ліміту сторінка зберігає готовий текст, показує відлік і робить до трьох послідовних повторів з інтервалом щонайменше дві секунди. Якщо сервіс просить чекати понад 90 секунд, автоматичні спроби припиняються. Зупинка, перехід і повернення оригіналу скасовують очікування. Повторний запуск після помилки з тією самою мовою зберігає готові фрагменти. Повідомлення пояснює причини відмови обох сервісів без ключів і тексту серверних відповідей.
 
+## Repeated text, pages and slow models / Повторюваний текст, сторінки й повільні моделі
+
+- Repeated or returning text reuses its translation from memory (up to 1,000 units, for this page only). Changing provider settings clears it when you press **Translate page** again.
+- Text that a site keeps rewriting in one place, such as a countdown, is sent less and less often, then waits until it stays unchanged for 30 seconds. A hidden tab sends nothing.
+- Section links and rewrites of the same address keep translating; a new route stops it. Starting again after Stop with the same page and language continues without resending finished text.
+- One answer may take 30 seconds from a cloud service and 120 seconds from a local or home-network model. After that the page says the model is slow or still loading and offers Retry.
+- Submit buttons that have a `name` keep their label, because the browser sends it with the form.
+
+- Повторюваний або повернутий текст бере готовий переклад із пам'яті (до 1000 фрагментів, лише для цієї сторінки). Після зміни налаштувань сервісу наступне натискання **Перекласти сторінку** очищує цю пам'ять.
+- Текст, який сайт постійно змінює в тому самому місці, як-от зворотний відлік, надсилається дедалі рідше, а потім чекає 30 секунд без змін. Прихована вкладка нічого не надсилає.
+- Перехід до розділу чи та сама адреса не зупиняють переклад; нова сторінка застосунку зупиняє. Повторний запуск після зупинки з тією самою сторінкою й мовою не надсилає готовий текст знову.
+- На одну відповідь хмарний сервіс має 30 секунд, а локальна модель чи модель у домашній мережі 120. Потім сторінка пише, що модель повільна або ще завантажується, і пропонує повторити.
+- Кнопки надсилання форми з атрибутом `name` зберігають свій напис, бо браузер надсилає його разом із формою.
+
 ## Local Apple translation / Локальний переклад Apple
 
 On macOS 26 / iOS 26 or newer, **Prefer local Apple translation** in the main
