@@ -6,6 +6,35 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>DeepL-oFM</title>
         <item>
+            <title>2.0.10</title>
+            <pubDate>Tue, 22 Dec 2026 12:02:55 +0100</pubDate>
+            <link>https://github.com/Lexus2016/deepl-on-free-models</link>
+            <sparkle:version>24</sparkle:version>
+            <sparkle:shortVersionString>2.0.10</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[Correct translations such as "I recommend this restaurant" are no longer rejected, and a real opening word ("Of course, …") is no longer cut off.
+
+Finished paragraphs appear at once. After an error or Stop they stay, marked as incomplete, and a partly translated file can be saved. Sentences broken by line wraps are translated as a whole, and cloud providers get up to three requests at a time.
+
+Undo works after the text was replaced. Windows-1251 text files are read correctly, a damaged history no longer blocks saving, and a shortcut that is already taken is shown in the status bar.
+
+Safari translates large pages that change constantly, caches repeated labels, sends nothing from hidden tabs and leaves named submit buttons alone. The extension supports all nine app languages.
+
+Правильні переклади на кшталт «I recommend this restaurant» більше не відхиляються, а справжнє вступне слово («Звичайно, …») не зникає.
+
+Готові абзаци видно одразу. Після помилки або «Зупинити» вони лишаються з позначкою «неповний», а частково перекладений файл можна зберегти. Розірвані переносами речення перекладаються цілими, хмарні сервіси отримують до трьох запитів одночасно.
+
+Скасування працює після заміни тексту. Текстові файли Windows-1251 читаються правильно, пошкоджена історія не блокує запис, а зайняту комбінацію видно в рядку стану.
+
+Safari перекладає великі сторінки, що постійно змінюються, бере однакові написи з пам'яті, нічого не надсилає з фонових вкладок і не чіпає кнопок форм з іменем. Розширення підтримує всі дев'ять мов застосунку.
+
+Mac 2.0.10 (24), Safari 1.0.12, macOS 14+ on Apple silicon. iPhone direct build 2.0.6 (23). Windows 2.0.10 is a separate release.
+Mac 2.0.10 (24), Safari 1.0.12, macOS 14+ на Apple silicon. Пряма збірка iPhone 2.0.6 (23). Windows 2.0.10 має окремий випуск.
+]]></description>
+            <enclosure url="https://github.com/Lexus2016/deepl-on-free-models/releases/download/v2.0.10/DeepL-oFM-2.0.10.dmg" length="5359705" type="application/octet-stream" sparkle:edSignature="jq63QeTqJ0BsFwyGvXIjz7rXYb4oVJlLtilgjXnEr0RoPISJzzshzFtGTJvL67nEhqefPspCNaj3lesIvwm0Dg=="/>
+        </item>
+        <item>
             <title>2.0.9</title>
             <pubDate>Sun, 29 Nov 2026 17:24:09 +0100</pubDate>
             <link>https://github.com/Lexus2016/deepl-on-free-models</link>
@@ -284,6 +313,6 @@ If you are on 1.0.6, this is the first update delivered through Sparkle.
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: /Bu/ODr536o0sgkH3xKJvKdW0C63fvCjUJo8XZXqqyd7xZdBNCT9WtGFW68hcIRmE7NGjeSv07KimNNFaal+CQ==
-length: 26079
+edSignature: HoGvZG7Zp+KyKEIi1L/2G4lt8W2L2ROxj9sXvL7donxLaaqVu/bYoq0ZbqaQTcel2djJLzK85l0EluMwA0sOAQ==
+length: 29360
 -->
