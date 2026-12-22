@@ -1458,6 +1458,19 @@ impl AppController {
         if fallback_changed {
             self.store_key(current.fallback_provider, &current.fallback_api_key);
         }
+        // The file comes first: when it cannot be written, the running
+        // settings, the keys and the shortcuts stay as they were, so a retry
+        // sees the same changes and Cancel really cancels.
+        let backup = match settings.try_save_to(&self.settings_path()) {
+            Ok(backup) => backup,
+            Err(error) => {
+                warn!("cannot save the settings: {error}");
+                let _ = self.install_hotkeys(&settings, &current);
+                self.set_hotkey_recording(false);
+                return Err(t("The settings could not be saved.").to_string());
+            }
+        };
+
         if settings.fallback_provider == settings.provider {
             // Both slots share one secret account. The primary key is
             // authoritative; an empty fallback field must never delete it, or
@@ -1480,7 +1493,6 @@ impl AppController {
             );
         }
 
-        let saved = settings.try_save_to(&self.settings_path());
         {
             let mut guard = self
                 .inner
@@ -1490,19 +1502,10 @@ impl AppController {
             *guard = settings.clone();
         }
         self.show_settings(&settings);
-        let outcome = match saved {
-            Ok(backup) => {
-                self.report_backup(backup);
-                Ok(())
-            }
-            Err(error) => {
-                warn!("cannot save the settings: {error}");
-                Err(t("The settings could not be saved.").to_string())
-            }
-        };
+        self.report_backup(backup);
         self.set_hotkey_recording(false);
         self.check_connection();
-        outcome
+        Ok(())
     }
 
     /// [`Self::load_unread`] outside of a write.
@@ -5079,21 +5082,28 @@ mod audit_tests {
             return; // root ignores the mode
         }
         let reopened = Fixture::open(fixture.directory.clone());
+        let before = reopened.controller.settings().clone();
         let mut fields = reopened.controller.settings_json();
         fields["temperature"] = json!(0.9);
+        fields["apiKey"] = json!("new-key");
         let error = reopened
             .controller
             .save_settings_json(&fields)
             .expect_err("nothing was written");
         assert!(error.contains("could not be saved"), "{error}");
+        assert_eq!(*reopened.controller.settings(), before, "Cancel works");
+        let account = before.provider.key_account();
+        assert_eq!(reopened.controller.inner.secrets.read(&account), "");
 
+        // The same form again, now that the file can be written.
         lock(0o600);
-        fields["temperature"] = json!(0.8);
         reopened
             .controller
             .save_settings_json(&fields)
             .expect("saved");
-        assert_eq!(AppSettings::load_from(&file).temperature, 0.8);
+        let saved = AppSettings::load_from(&file);
+        assert_eq!(saved.temperature, 0.9);
+        assert_eq!(saved.base_url, NOWHERE, "the user's file was not replaced");
     }
 
     #[cfg(unix)]
