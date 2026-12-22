@@ -197,9 +197,12 @@ impl OutputSanitizer {
     pub fn strip_preamble(text: &str, source: &str) -> String;
     pub fn has_role_tokens(text: &str) -> bool;
     pub fn script_ok(text: &str, target: &ofm_i18n::Language) -> bool;
+    /// Suspicious: one more attempt, then the first odd answer is the translation.
+    pub fn assess(source: &str, translated: &str, target: &ofm_i18n::Language) -> Verdict;
     pub fn is_degenerate(source: &str, translated: &str, target: &ofm_i18n::Language)
-        -> Option<DegenerateReason>;   // None == acceptable
+        -> Option<DegenerateReason>;   // the reason of a Reject, else None
 }
+pub enum Verdict { Accept, Suspicious, Reject(DegenerateReason) }
 ```
 
 **Token regex warning:** the original pattern uses lookbehind/lookahead, which
@@ -289,9 +292,10 @@ pub struct KeyCombo {
 
 impl KeyCombo {
     pub fn display(&self) -> String;                 // "Ctrl+Alt+T"
-    pub fn is_valid(&self) -> bool;                  // needs ctrl or alt
+    pub fn is_valid(&self) -> bool;                  // ctrl or alt, and `key_code` knows the key
     pub fn standard() -> Self;                       // Ctrl+Alt+T
-    pub fn selection() -> Self;                      // Ctrl+Alt+C
+    pub fn selection() -> Self;                      // Ctrl+Alt+D, fresh installs only
+    pub fn legacy_selection() -> Self;               // Ctrl+Alt+C (AltGr+C types a letter)
     pub fn to_json(&self) -> serde_json::Value;
     pub fn from_json(value: &serde_json::Value) -> Self;
 }
@@ -378,6 +382,8 @@ pub struct TranslationOutput {
     pub tokens_per_second: Option<f64>,
     pub duration_ms: Option<u64>,
     pub used_fallback: bool,
+    /// The job stopped early: `text` is the finished part plus the source tail.
+    pub interrupted_by: Option<TranslationError>,
 }
 
 pub type ProgressFn = Arc<dyn Fn(usize, usize) + Send + Sync>;
@@ -421,6 +427,16 @@ Wire protocol: exactly the Python implementation — Ollama `POST /api/chat`
 has no path), `Authorization: Bearer` when the key is non-empty, the retry ladder
 (lower temperature → plain prompt → per-sentence), the byte budget with marker
 truncation (`hy_end`, `<｜`, …), and fallback on non-cancellation errors.
+
+**Retries:** 429, 5xx and broken connections are sent again twice, honouring
+`Retry-After` up to 30 s (3 s when a fallback is ready). A text without a single
+translated block is an error, never the source text.
+
+**Blocks:** adjacent plain lines share a request (at most 20 lines / 1500
+characters) and hard-wrapped prose is translated as one paragraph and wrapped
+again; a reply with other lines falls back to one request per line. Providers in
+the network get three blocks at a time, in order; local ones get one. Servers on
+this computer are reached without the system proxy.
 
 **Cancellation:** `CancelFlag` is polled between chunks and paragraphs; on cancel
 close the response and return `ErrorKind::Cancelled`.
@@ -524,7 +540,12 @@ impl SecretStore {
 ```
 
 `keyring` 3.x covers Credential Manager and Keychain. Read/write/delete must
-never panic: degrade to an empty key and log.
+never panic: degrade to an empty key and log. A file that could not be read is
+never overwritten without a `.bak` copy.
+
+**Tests** never open the real profile: `AppController::new()` is a temporary
+profile in test builds, `StartupLocation::with_root` leaves the system alone, and
+a process with `OFM_FILE_SECRETS=1` keeps keys in the profile directory.
 
 ## 8. `ofm-platform`
 
@@ -534,7 +555,8 @@ pub mod pasteboard {
     pub fn rtf_to_markdown(rtf: &str) -> String;
     pub fn clipboard_markdown() -> Option<String>;   // rich → md, else plain text
     pub fn clipboard_text() -> Option<String>;
-    pub fn set_clipboard_text(text: &str, html: Option<&str>, rtf: Option<&str>);
+    pub fn set_clipboard_text(text: &str, html: Option<&str>, rtf: Option<&str>)
+        -> Result<(), ClipboardError>;
 }
 
 pub mod selection {
@@ -549,6 +571,7 @@ pub mod hotkeys {
         pub fn new() -> Self;
         pub fn is_supported() -> bool;
         pub fn register(&mut self, action: &str, combo: &KeyCombo) -> Result<(), HotkeyError>;
+        pub fn unregister(&mut self, action: &str);
         pub fn unregister_all(&mut self);
         pub fn poll(&mut self) -> Vec<String>;       // actions pressed since the last call
     }
@@ -569,8 +592,8 @@ pub mod speech {
 
 Everything must **compile on Linux**; unsupported features return `false`/`None`
 and log. Clipboard: `arboard` (html support included). Hotkeys: `global-hotkey`.
-Selection capture: Windows = send `Ctrl+C` and watch the clipboard sequence
-number (as in `support/selection.py`); macOS = `Cmd+C` via `osascript` or CGEvent;
+Selection capture: Windows = UI Automation, else `Ctrl+C` once every key of the
+shortcut is up, watching the clipboard sequence number; macOS = `Cmd+C` via `osascript` or CGEvent;
 Linux = unsupported.
 
 ## 9. `ofm-app`
@@ -585,6 +608,8 @@ pub struct AppState {           // plain snapshot handed to the UI as JSON
     pub total: usize,
     pub warning_count: usize,
     pub error_message: Option<String>,
+    /// `translated_text` is the part finished before a stop or a failure.
+    pub incomplete: bool,
     pub source_language: String,
     pub target_language: String,
     pub detected_language: Option<String>,
@@ -607,7 +632,7 @@ pub struct AppState {           // plain snapshot handed to the UI as JSON
     pub selection_hotkey_message: String,
     pub file_job: Option<FileJob>,
     pub write: WriteState,
-    pub history: Vec<HistoryEntry>,
+    /// The entries themselves come from `history_list`.
     pub history_error: bool,
     /// Login-item state: `enabled`, `disabled`, `requiresApproval`, `unsupported`.
     pub login_item_status: String,
@@ -623,6 +648,8 @@ pub struct FileJob {
     pub completed: usize, pub total: usize, pub percent: u32,
     pub output: Option<String>, pub result_name: Option<String>,
     pub message: Option<String>, pub warnings: usize,
+    /// Failed or cancelled with `output` set: finished part plus source tail.
+    pub incomplete: bool,
     pub fallback: bool, pub fallback_label: String, pub save_error: Option<String>,
     /// Where the user last saved the result; the staged file remains the source
     /// of truth, so a second save always copies the staged output.
@@ -689,8 +716,8 @@ impl AppController {
     pub fn cancel(&self);
     pub fn translate_clipboard(&self);
     pub fn translate_selection(&self);
-    pub fn copy_translation(&self);
-    pub fn copy_source(&self);
+    pub fn copy_translation(&self) -> Result<(), String>;   // localised error
+    pub fn copy_source(&self) -> Result<(), String>;
     pub fn speak(&self, target: &str);
     pub fn stop_speaking(&self);
 
@@ -702,8 +729,8 @@ impl AppController {
 
     // settings / language
     pub fn set_interface_language(&self, language: AppLanguage);
-    pub fn save_settings(&self, settings: AppSettings);
-    pub fn save_settings_json(&self, value: &serde_json::Value);  // tolerant: bad fields keep their old value
+    pub fn save_settings(&self, settings: AppSettings) -> Result<(), String>;   // Err: a shortcut was refused, nothing saved
+    pub fn save_settings_json(&self, value: &serde_json::Value) -> Result<(), String>;  // tolerant: bad fields keep their old value
     pub fn set_tab(&self, tab: &str);   // "translate" | "files" | "write" | "history"
 
     // files

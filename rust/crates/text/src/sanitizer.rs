@@ -51,7 +51,9 @@ const PREAMBLE_COLON: &str = concat!(
     r"|Перевод\s+текста",
     r")\s*:\s*",
 );
-const PREAMBLE_FILLER: &str = r"(?i)^(?:Звісно|Звичайно|Ось)[!,.]\s*";
+const PREAMBLE_FILLER: &str = r"(?i)^(?:Звісно|Звичайно|Ось)[!.]\s*";
+/// A source with an opener of its own: "Of course. I will come."
+const SOURCE_OPENER: &str = r"^.{1,24}?[!.,?…:;]\s+\S|^.{0,24}?[。！，、？：]";
 
 /// Characters that open a quoted translation.
 const OPEN_QUOTES: [char; 3] = ['«', '\u{201C}', '"'];
@@ -76,12 +78,20 @@ const RUSSIAN_ALPHABET: &str = concat!(
     "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"
 );
 
-const INSTRUCTION_MARKERS: [&str; 13] = [
+/// Parts of the prompts themselves; a reply that repeats one is an echo.
+const INSTRUCTION_MARKERS: [&str; 8] = [
     "preserve markdown syntax",
     "translate only the human-readable text",
     "translation style must strictly conform",
     "output only the translated heading",
     "output only the translated text",
+    "preserve line breaks and blank lines",
+    "keep urls and code unchanged",
+    "keep every line break",
+];
+
+/// Wrappers around a translation, but also words a text may really contain.
+const WRAPPER_MARKERS: [&str; 8] = [
     "here is the translation",
     "here's the translation",
     "the translation is",
@@ -137,6 +147,7 @@ static TRAILING_HY_RE: OnceLock<Option<Regex>> = OnceLock::new();
 static TRAILING_BRACKET_RE: OnceLock<Option<Regex>> = OnceLock::new();
 static PREAMBLE_COLON_RE: OnceLock<Option<Regex>> = OnceLock::new();
 static PREAMBLE_FILLER_RE: OnceLock<Option<Regex>> = OnceLock::new();
+static SOURCE_OPENER_RE: OnceLock<Option<Regex>> = OnceLock::new();
 
 /// Compile `pattern` once; a malformed pattern simply matches nothing.
 fn compiled(slot: &'static OnceLock<Option<Regex>>, pattern: &str) -> Option<&'static Regex> {
@@ -200,6 +211,18 @@ impl DegenerateReason {
             Self::Length => "length",
         }
     }
+}
+
+/// What to do with one model answer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Verdict {
+    /// Use it.
+    Accept,
+    /// It looks odd but may be right: worth one more attempt, and the
+    /// translation if the model insists.
+    Suspicious,
+    /// Never show it.
+    Reject(DegenerateReason),
 }
 
 /// Language code for `target`, matching the contract's `Language::code`.
@@ -268,6 +291,120 @@ fn count_repetitions(text: &str) -> usize {
     duplicates
 }
 
+fn is_cjk(character: char) -> bool {
+    CJK_RANGES
+        .iter()
+        .any(|(low, high)| (*low..=*high).contains(&(character as u32)))
+}
+
+fn is_cyrillic(character: char) -> bool {
+    ('\u{0400}'..='\u{04FF}').contains(&character)
+}
+
+/// Length of `text` in Latin letters: one ideograph says as much as several.
+fn text_weight(text: &str) -> usize {
+    text.chars()
+        .map(|character| match character as u32 {
+            _ if is_cjk(character) => 3,
+            0x3040..=0x30FF | 0xAC00..=0xD7AF => 2,
+            _ => 1,
+        })
+        .sum()
+}
+
+/// Whether `text` can be a translation of `source` by its length.
+///
+/// An answer to the prompt ("I can help you with that! Please provide…") is far
+/// longer or shorter than the text it should have translated.
+fn has_plausible_length(text: &str, source: &str) -> bool {
+    let ratio = text_weight(text) as f64 / text_weight(source.trim()).max(1) as f64;
+    (0.4..=2.5).contains(&ratio)
+}
+
+/// Whether the text has the same line or sentence twice.
+fn repeats_itself(text: &str) -> bool {
+    let mut seen = HashSet::new();
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .flat_map(TextChunker::split_sentences)
+        .any(|sentence| !seen.insert(sentence))
+}
+
+/// "GitHub Actions" or "iPhone 15" stay as they are in every language, but
+/// "Hello everyone" does not: every word needs a capital letter or a digit.
+fn is_unchanged_label(text: &str, source: &str) -> bool {
+    let label = source.trim();
+    let words: Vec<&str> = label.split_whitespace().collect();
+    text == label
+        && label.chars().count() <= 40
+        && words.len() <= 3
+        && words.iter().all(|word| {
+            word.chars()
+                .any(|character| character.is_uppercase() || character.is_numeric())
+        })
+}
+
+/// Judge letters of a script the target does not use.
+///
+/// They are degeneration unless the source has them: a quoted foreign word is
+/// content, an untranslated leftover is suspicious.
+fn foreign_script(text: &str, source: &str, code: &str) -> Verdict {
+    type Predicate = fn(char) -> bool;
+    let mut checks: Vec<(Predicate, Option<&str>)> = Vec::new();
+    if !is_cjk_code(code) {
+        checks.push((is_cjk, None));
+    }
+    if !CYRILLIC_TARGET_CODES.contains(&code) {
+        checks.push((is_cyrillic, None));
+    } else if let Some(alphabet) = cyrillic_alphabet(code) {
+        // Hy-MT2 sometimes emits Belarusian, Serbian or archaic letters in the
+        // middle of a word; the whole word is foreign then.
+        checks.push((is_cyrillic, Some(alphabet)));
+    }
+
+    let source_lower = source.to_lowercase();
+    let source_letters = source.chars().filter(|c| c.is_alphabetic()).count();
+    let text_letters = text.chars().filter(|c| c.is_alphabetic()).count();
+    let mut verdict = Verdict::Accept;
+    for (in_script, alphabet) in checks {
+        let runs: Vec<&str> = text
+            .split(|character| !in_script(character))
+            .filter(|run| match alphabet {
+                Some(alphabet) => run.chars().any(|character| !alphabet.contains(character)),
+                None => !run.is_empty(),
+            })
+            .collect();
+        if runs.is_empty() {
+            continue;
+        }
+        if !runs
+            .iter()
+            .all(|run| source_lower.contains(&run.to_lowercase()))
+        {
+            return Verdict::Reject(DegenerateReason::Script);
+        }
+        let in_source = source.chars().filter(|c| in_script(*c)).count();
+        if in_source * 2 < source_letters {
+            continue;
+        }
+        let foreign: usize = runs.iter().map(|run| run.chars().count()).sum();
+        if foreign * 10 >= text_letters * 3 {
+            return Verdict::Reject(DegenerateReason::Script);
+        }
+        verdict = Verdict::Suspicious;
+    }
+    verdict
+}
+
+/// Letters of a target whose Cyrillic alphabet is checked letter by letter.
+fn cyrillic_alphabet(code: &str) -> Option<&'static str> {
+    match code {
+        "uk" => Some(UKRAINIAN_ALPHABET),
+        "ru" => Some(RUSSIAN_ALPHABET),
+        _ => None,
+    }
+}
+
 /// Removes leaked template tokens and rejects degenerate model output.
 pub struct OutputSanitizer;
 
@@ -313,20 +450,33 @@ impl OutputSanitizer {
 
     /// Remove "Here is the translation:" / "Ось переклад тексту:" wrappers.
     ///
-    /// Port of `TranslationService.stripPreamble`. A preamble that is also
-    /// present in `source` is left alone, and the closing quote of a quoted
+    /// Port of `TranslationService.stripPreamble`. An opener the source has
+    /// itself ("Of course, …", "Label: …") is content and stays, and the closing quote of a quoted
     /// translation is removed together with the opening one.
     pub fn strip_preamble(text: &str, source: &str) -> String {
         let mut value = text.trim().to_string();
         let source_lower = source.to_lowercase();
+        let source_start = source.trim();
+        let label_in_source = source_start
+            .chars()
+            .take(40)
+            .any(|character| matches!(character, ':' | '：'));
+        let opener_in_source = compiled(&SOURCE_OPENER_RE, SOURCE_OPENER)
+            .is_some_and(|pattern| pattern.is_match(source_start));
         let mut removed_preamble = false;
-        for pattern in [
-            compiled(&PREAMBLE_COLON_RE, PREAMBLE_COLON),
-            compiled(&PREAMBLE_FILLER_RE, PREAMBLE_FILLER),
-        ]
-        .into_iter()
-        .flatten()
-        {
+        for (pattern, keep) in [
+            (
+                compiled(&PREAMBLE_COLON_RE, PREAMBLE_COLON),
+                label_in_source,
+            ),
+            (
+                compiled(&PREAMBLE_FILLER_RE, PREAMBLE_FILLER),
+                opener_in_source,
+            ),
+        ] {
+            let Some(pattern) = pattern.filter(|_| !keep) else {
+                continue;
+            };
             let Some(found) = pattern.find(&value) else {
                 continue;
             };
@@ -390,45 +540,54 @@ impl OutputSanitizer {
     /// Ukrainian and Russian have well-defined alphabets; Belarusian or Serbian
     /// letters inside a Ukrainian word indicate degeneration.
     pub fn uses_allowed_cyrillic<T: TargetLanguage + ?Sized>(text: &str, target: &T) -> bool {
-        let code = target_code(target);
-        let alphabet: &str = match code {
-            "uk" => UKRAINIAN_ALPHABET,
-            "ru" => RUSSIAN_ALPHABET,
-            _ => return true,
-        };
-        !text.chars().any(|character| {
-            ('\u{0400}'..='\u{04FF}').contains(&character) && !alphabet.contains(character)
-        })
+        match cyrillic_alphabet(target_code(target)) {
+            Some(alphabet) => !text
+                .chars()
+                .any(|character| is_cyrillic(character) && !alphabet.contains(character)),
+            None => true,
+        }
     }
 
-    /// Validate one translated block.
+    /// The reason to reject `translated`, or `None` when it may be used.
     ///
-    /// Returns `None` for acceptable output, otherwise the first
-    /// [`DegenerateReason`] that applies.
-    ///
-    /// The checks and their order follow `TranslationService.validated`:
-    /// replacement characters, empty output, short output, target script, role
-    /// tokens, instruction echo, first-person meta answers, foreign script
-    /// contamination, excessive length and internal repetition. Wrapper tokens
-    /// are stripped before the textual checks, exactly like Swift's
-    /// `OutputSanitizer.clean` call inside `validated`.
-    ///
-    /// Call [`OutputSanitizer::strip_preamble`] on the raw model output first
-    /// (as Swift's `bufferedTranslation` does): this method deliberately
-    /// reports a remaining "Here is the translation:" preamble as an
-    /// [`DegenerateReason::Echo`] failure.
+    /// Shorthand for [`OutputSanitizer::assess`] that treats a suspicious
+    /// answer as usable.
     pub fn is_degenerate<T: TargetLanguage + ?Sized>(
         source: &str,
         translated: &str,
         target: &T,
     ) -> Option<DegenerateReason> {
-        if translated.contains('\u{FFFD}') {
-            return Some(DegenerateReason::Repetition);
+        match Self::assess(source, translated, target) {
+            Verdict::Reject(reason) => Some(reason),
+            Verdict::Accept | Verdict::Suspicious => None,
         }
+    }
 
+    /// Judge one translated block.
+    ///
+    /// The checks and their order follow `TranslationService.assess`:
+    /// replacement characters, empty output, short output, target script, role
+    /// tokens, instruction echo, wrapper and meta phrases, foreign script,
+    /// excessive length and internal repetition. Wrapper tokens are stripped
+    /// before the textual checks.
+    ///
+    /// Call [`OutputSanitizer::strip_preamble`] on the raw model output first.
+    pub fn assess<T: TargetLanguage + ?Sized>(
+        source: &str,
+        translated: &str,
+        target: &T,
+    ) -> Verdict {
+        let reject = Verdict::Reject;
+        if translated.contains('\u{FFFD}') {
+            return reject(DegenerateReason::Repetition);
+        }
         let cleaned = Self::strip_wrappers(translated);
         if cleaned.is_empty() {
-            return Some(DegenerateReason::Empty);
+            return reject(DegenerateReason::Empty);
+        }
+        // "???" is no translation of words; "four" may still become "4".
+        if source.chars().any(char::is_alphabetic) && !cleaned.chars().any(char::is_alphanumeric) {
+            return reject(DegenerateReason::Empty);
         }
 
         let code = target_code(target);
@@ -436,7 +595,7 @@ impl OutputSanitizer {
         let cleaned_count = cleaned.chars().count();
 
         if source_count >= 60 && cleaned_count < source_count / 4 {
-            return Some(DegenerateReason::Length);
+            return reject(DegenerateReason::Length);
         }
         if source_count >= 60
             && cleaned_count < source_count / 2
@@ -444,56 +603,63 @@ impl OutputSanitizer {
             && TextChunker::split_sentences(source).len() > 1
             && TextChunker::split_sentences(&cleaned).len() == 1
         {
-            return Some(DegenerateReason::Length);
+            return reject(DegenerateReason::Length);
         }
 
         if !Self::script_ok(&cleaned, target) {
-            return Some(DegenerateReason::Script);
+            return if is_unchanged_label(&cleaned, source) {
+                Verdict::Suspicious
+            } else {
+                reject(DegenerateReason::Script)
+            };
         }
         if Self::has_role_tokens(&cleaned) {
-            return Some(DegenerateReason::RoleTokens);
+            return reject(DegenerateReason::RoleTokens);
         }
 
         let lower = cleaned.to_lowercase();
         let source_lower = source.to_lowercase();
-        for marker in INSTRUCTION_MARKERS {
-            if lower.contains(marker) && !source_lower.contains(marker) {
-                return Some(DegenerateReason::Echo);
-            }
+        let added = |marker: &&str| lower.contains(*marker) && !source_lower.contains(*marker);
+        if INSTRUCTION_MARKERS.iter().any(&added) {
+            return reject(DegenerateReason::Echo);
         }
 
+        // "Here is the translation" or "I recommend…" may be the model talking
+        // to the user, but also a faithful translation. The wording alone
+        // cannot tell; the length can.
         let padded_source = format!(" {source_lower} ");
-        if !FIRST_PERSON_SOURCE
+        let source_has_first_person = FIRST_PERSON_SOURCE
             .iter()
-            .any(|marker| padded_source.contains(marker))
-            && META_MARKERS.iter().any(|marker| lower.contains(marker))
-        {
-            return Some(DegenerateReason::Echo);
+            .any(|marker| padded_source.contains(marker));
+        let mut suspicious = WRAPPER_MARKERS.iter().any(added)
+            || (!source_has_first_person
+                && META_MARKERS.iter().any(|marker| lower.contains(marker)));
+        if suspicious && !has_plausible_length(&cleaned, source) {
+            return reject(DegenerateReason::Echo);
         }
 
-        if !is_cjk_code(code) && has_ranges(&cleaned, &CJK_RANGES) {
-            return Some(DegenerateReason::Script);
-        }
-        if !CYRILLIC_TARGET_CODES.contains(&code) {
-            if has_ranges(&cleaned, &CYRILLIC_RANGES) {
-                return Some(DegenerateReason::Script);
-            }
-        } else if (code == "uk" || code == "ru") && !Self::uses_allowed_cyrillic(&cleaned, target) {
-            return Some(DegenerateReason::Script);
+        match foreign_script(&cleaned, source, code) {
+            Verdict::Accept => {}
+            Verdict::Suspicious => suspicious = true,
+            rejected => return rejected,
         }
 
         if source_count >= 40 && cleaned_count > source_count.saturating_mul(4) {
-            return Some(DegenerateReason::Length);
+            return reject(DegenerateReason::Length);
         }
         if source_count < 40 && cleaned_count > 120.max(source_count.saturating_mul(8)) {
-            return Some(DegenerateReason::Length);
+            return reject(DegenerateReason::Length);
         }
 
-        if cleaned_count > 120 && count_repetitions(&cleaned) > 1 {
-            return Some(DegenerateReason::Repetition);
+        if cleaned_count > 120 && !repeats_itself(source) && count_repetitions(&cleaned) > 1 {
+            return reject(DegenerateReason::Repetition);
         }
 
-        None
+        if suspicious {
+            Verdict::Suspicious
+        } else {
+            Verdict::Accept
+        }
     }
 }
 
@@ -707,7 +873,7 @@ mod tests {
     fn script_mismatch() {
         // The model echoed English into a Ukrainian target.
         assert_eq!(
-            OutputSanitizer::is_degenerate("Hello.", "Hello.", "uk"),
+            OutputSanitizer::is_degenerate("say hello", "say hello", "uk"),
             Some(DegenerateReason::Script)
         );
         // Cyrillic text targeting English.
@@ -800,18 +966,216 @@ mod tests {
     }
 
     #[test]
-    fn first_person_meta_answer_is_rejected() {
+    fn an_answer_to_the_prompt_is_rejected() {
+        for (source, answer, target) in [
+            (
+                "Hello",
+                "I can help you with that! Please provide the text you want translated.",
+                "en",
+            ),
+            (
+                "Купити.",
+                "Я можу допомогти вам із цим, надішліть текст.",
+                "uk",
+            ),
+        ] {
+            assert_eq!(
+                OutputSanitizer::assess(source, answer, target),
+                Verdict::Reject(DegenerateReason::Echo),
+                "{answer}"
+            );
+        }
+    }
+
+    /// The same vectors as `StabilityTests.testModelChatterIsStillRejected`.
+    #[test]
+    fn model_chatter_is_still_rejected() {
+        for (source, target, answer) in [
+            (
+                "Good morning, the meeting is at nine and lunch is at noon.",
+                "uk",
+                "Я не можу.",
+            ),
+            (
+                "Привіт усім",
+                "en",
+                "Output only the translated text: hello everyone",
+            ),
+            ("Привіт усім", "en", "???"),
+            ("Hello everyone", "uk", "Hello everyone"),
+            ("Good morning", "uk", "Добрага ранку ў"),
+            ("Good morning", "uk", "Доброго 早上 ранку"),
+            ("Доброго ранку всім", "en", "Good morning всім людям"),
+        ] {
+            assert!(
+                matches!(
+                    OutputSanitizer::assess(source, answer, target),
+                    Verdict::Reject(_)
+                ),
+                "{answer}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_translation_that_sounds_like_an_answer_is_only_suspicious() {
+        for (source, translation, target) in [
+            (
+                "Рекомендую цей ресторан.",
+                "I recommend this restaurant.",
+                "en",
+            ),
+            ("Не можу прийти завтра.", "I cannot come tomorrow.", "en"),
+            (
+                "Дайте знати, якщо щось зміниться.",
+                "Let me know if anything changes.",
+                "en",
+            ),
+            (
+                "Ich empfehle dieses Restaurant.",
+                "I recommend this restaurant.",
+                "en",
+            ),
+            (
+                "If you need to cancel, call support.",
+                "Якщо вам потрібно скасувати, зателефонуйте в підтримку.",
+                "uk",
+            ),
+            (
+                "Hopefully the parcel arrives today.",
+                "Сподіваюся, посилка прийде сьогодні.",
+                "uk",
+            ),
+            (
+                "Das ist die Übersetzung des Textes.",
+                "Це переклад тексту.",
+                "uk",
+            ),
+            ("我推荐这家餐厅。", "I recommend this restaurant.", "en"),
+            (
+                "Дивіться переклад нижче.",
+                "See here is the translation.",
+                "en",
+            ),
+        ] {
+            assert_eq!(
+                OutputSanitizer::assess(source, translation, target),
+                Verdict::Suspicious,
+                "{translation}"
+            );
+        }
+    }
+
+    #[test]
+    fn foreign_words_of_the_source_are_accepted() {
+        for (source, translation, target) in [
+            ("The kanji 猫 means cat.", "Кандзі 猫 означає «кіт».", "uk"),
+            (
+                "Das russische Wort «дача» ist bekannt.",
+                "The Russian word «дача» is well known.",
+                "en",
+            ),
+            (
+                "The Russian letter ы is hard to pronounce.",
+                "Російську літеру ы важко вимовити.",
+                "uk",
+            ),
+        ] {
+            assert_eq!(
+                OutputSanitizer::assess(source, translation, target),
+                Verdict::Accept,
+                "{translation}"
+            );
+        }
+    }
+
+    #[test]
+    fn untranslated_leftovers_are_judged_by_their_share() {
+        let source = "Він живе у місті Київ і працює вчителем.";
         assert_eq!(
-            OutputSanitizer::is_degenerate(
-                "Купити цей продукт.",
-                "I recommend this product.",
+            OutputSanitizer::assess(
+                source,
+                "He lives in the city of Київ and works as a teacher.",
                 "en"
             ),
-            Some(DegenerateReason::Echo)
+            Verdict::Suspicious
         );
         assert_eq!(
-            OutputSanitizer::is_degenerate("Купи цей продукт.", "Я можу допомогти з цим.", "uk"),
-            Some(DegenerateReason::Echo)
+            OutputSanitizer::assess(source, "He живе у місті Київ і працює.", "en"),
+            Verdict::Reject(DegenerateReason::Script)
+        );
+        // Not in the source at all.
+        assert_eq!(
+            OutputSanitizer::assess(source, "He lives in the city of Москва.", "en"),
+            Verdict::Reject(DegenerateReason::Script)
+        );
+    }
+
+    #[test]
+    fn names_may_stay_unchanged_but_words_may_not() {
+        for label in ["GitHub", "GitHub Actions", "iPhone 15", "Wi-Fi 7"] {
+            assert_eq!(
+                OutputSanitizer::assess(label, label, "uk"),
+                Verdict::Suspicious,
+                "{label}"
+            );
+        }
+        for text in [
+            "hello",
+            "Send The Report Now",
+            "good morning",
+            "Hello everyone",
+        ] {
+            assert_eq!(
+                OutputSanitizer::assess(text, text, "uk"),
+                Verdict::Reject(DegenerateReason::Script),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn openers_of_the_source_are_not_stripped() {
+        for (text, source, expected) in [
+            (
+                "Звичайно, я прийду.",
+                "Of course, I will come.",
+                "Звичайно, я прийду.",
+            ),
+            (
+                "Звичайно, я прийду.",
+                "Of course I will come.",
+                "Звичайно, я прийду.",
+            ),
+            (
+                "Звісно! Я прийду.",
+                "Of course! I will come.",
+                "Звісно! Я прийду.",
+            ),
+            ("Звісно! Я прийду.", "当然！我会来。", "Звісно! Я прийду."),
+            (
+                "Звісно! Цей пакет коштує 57 доларів.",
+                "The bundle costs $57.",
+                "Цей пакет коштує 57 доларів.",
+            ),
+            (
+                "Translation: 5 pages",
+                "Переклад: 5 сторінок",
+                "Translation: 5 pages",
+            ),
+            ("Translation: 5 pages", "5 сторінок", "5 pages"),
+        ] {
+            assert_eq!(OutputSanitizer::strip_preamble(text, source), expected);
+        }
+    }
+
+    #[test]
+    fn a_source_that_repeats_itself_may_have_a_repeating_translation() {
+        let source = "The meeting is moved to Monday morning.\n".repeat(6);
+        let translation = "Зустріч перенесено на ранок понеділка.\n".repeat(6);
+        assert_eq!(
+            OutputSanitizer::assess(&source, &translation, "uk"),
+            Verdict::Accept
         );
     }
 
@@ -904,7 +1268,7 @@ mod tests {
             None
         );
         assert_eq!(
-            OutputSanitizer::is_degenerate("Hello.", "Hello.", ukrainian),
+            OutputSanitizer::is_degenerate("say hello", "say hello", ukrainian),
             Some(DegenerateReason::Script)
         );
         assert!(OutputSanitizer::uses_allowed_cyrillic("Привіт", ukrainian));

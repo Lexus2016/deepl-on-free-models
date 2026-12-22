@@ -39,7 +39,7 @@ pub enum ErrorKind {
 /// connection problems, the model id for a missing model, `"api_key"` for a
 /// missing key, the `Retry-After` value for a 429, or the reason for a
 /// degenerate response.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 #[error("{kind:?}: {detail}")]
 pub struct TranslationError {
     /// Failure class.
@@ -48,6 +48,8 @@ pub struct TranslationError {
     pub status: Option<u16>,
     /// Protocol specific context, empty when there is none.
     pub detail: String,
+    /// The same request may succeed if it is sent again.
+    pub(crate) transient: bool,
 }
 
 impl TranslationError {
@@ -57,6 +59,7 @@ impl TranslationError {
             kind,
             status: None,
             detail: String::new(),
+            transient: false,
         }
     }
 
@@ -66,12 +69,19 @@ impl TranslationError {
             kind,
             status: Some(status),
             detail: String::new(),
+            transient: false,
         }
     }
 
     /// Attach protocol context (server address, model id, …).
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = detail.into();
+        self
+    }
+
+    /// Mark a failure that may disappear when the request is repeated.
+    pub(crate) fn transient(mut self, transient: bool) -> Self {
+        self.transient = transient;
         self
     }
 
@@ -146,7 +156,9 @@ pub(crate) fn http_error(status: u16, detail: &str) -> TranslationError {
         500..=599 => ErrorKind::Server,
         _ => ErrorKind::Http,
     };
-    TranslationError::with_status(kind, status).with_detail(detail)
+    TranslationError::with_status(kind, status)
+        .with_detail(detail)
+        .transient(matches!(kind, ErrorKind::RateLimit | ErrorKind::Server))
 }
 
 #[cfg(test)]

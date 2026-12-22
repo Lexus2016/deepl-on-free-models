@@ -191,7 +191,7 @@
       "Delay": "Затримка",
       "Hy-MT2 has no system prompt: instruction and text go in one message. Wording follows the model card.": "Hy-MT2 не має системної підказки: інструкція й текст передаються одним повідомленням. Формулювання відповідає картці моделі.",
       "Work from any application — DeepL-oFM stays out of the way.": "Працюйте з будь-якої програми — DeepL-oFM не заважає.",
-      "Examples: Ctrl+Alt+T or Ctrl+Alt+C.": "Приклади: Ctrl+Alt+T або Ctrl+Alt+C.",
+      "Examples: Ctrl+Alt+T or Ctrl+Alt+D.": "Приклади: Ctrl+Alt+T або Ctrl+Alt+D.",
       "Copy text anywhere and press the shortcut — DeepL-oFM opens and translates the clipboard.": "Скопіюйте текст будь-де й натисніть комбінацію — DeepL-oFM відкриється та перекладе буфер.",
       "Select text in any app and press the shortcut — DeepL-oFM copies it and translates.": "Виділіть текст у будь-якій програмі й натисніть комбінацію — DeepL-oFM скопіює його та перекладе.",
       "Selected text": "Виділений текст",
@@ -564,7 +564,7 @@
       translateInOneRequest: true,
       debounce: 0.45,
       hotKey: { key: "t", ctrl: true, alt: true, shift: false, meta: false },
-      selectionHotKey: { key: "c", ctrl: true, alt: true, shift: false, meta: false },
+      selectionHotKey: { key: "d", ctrl: true, alt: true, shift: false, meta: false },
       showInMenuBar: true,
       speechVoiceId: "",
       keepHistory: true,
@@ -790,7 +790,36 @@
   let translateTimer = 0;
   let fileTimer = 0;
   let writeTimer = 0;
+  let writeChunkTimer = 0;
   let speakTimer = 0;
+
+  // The keys `code_for` in crates/platform/src/hotkeys.rs can register, so a
+  // malformed shortcut fails here the way it fails in the shell.
+  const CORE_KEYS =
+    /^(?:[a-z0-9]|[-=,./`[\]\\;']|f(?:[1-9]|1[0-9]|2[0-4])|space|tab|enter|escape|backspace|delete|insert|home|end|pageup|pagedown|left|up|right|down|printscreen|menu|pause)$/;
+
+  function checkHotkeys(settings) {
+    [settings.hotKey, settings.selectionHotKey].forEach((combo) => {
+      if (!combo || !CORE_KEYS.test(String(combo.key)) || !(combo.ctrl || combo.alt)) {
+        throw tr("This shortcut needs Ctrl or Alt.");
+      }
+    });
+    if (JSON.stringify(settings.hotKey) === JSON.stringify(settings.selectionHotKey)) {
+      throw tr("Could not register %@. The shortcut may be taken.").replace("%@", settings.hotKey.key);
+    }
+  }
+
+  // `?clipboard=fail` makes every copy command reject, as a locked clipboard does.
+  function writeClipboard(text, message) {
+    if (new URLSearchParams(location.search).get("clipboard") === "fail") {
+      throw "The clipboard is busy.";
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText && text) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+    emit({ type: "copyFeedback", value: message });
+    return null;
+  }
 
   function emit(payload) {
     const copy = clone(payload);
@@ -863,6 +892,7 @@
     stopTranslate();
     if (!String(state.sourceText || "").trim()) return;
     state.errorMessage = null;
+    state.incomplete = false;
     state.isTranslating = true;
     state.completed = 0;
     state.total = 7;
@@ -983,6 +1013,7 @@
 
   function startWrite(text, targetCode) {
     clearTimeout(writeTimer);
+    clearTimeout(writeChunkTimer);
     const auto = !targetCode || targetCode === "auto";
     const detected = auto ? detectDemoLanguage(text) : targetCode;
     state.write = {
@@ -994,6 +1025,10 @@
       warnings: 0,
     };
     emitWrite();
+    writeChunkTimer = setTimeout(() => {
+      state.write.output = (detected === "uk" ? WRITE_OUTPUT_UK : WRITE_OUTPUT).slice(0, 40);
+      emitWrite();
+    }, 400);
     writeTimer = setTimeout(() => {
       state.write.inProgress = false;
       state.write.output = detected === "uk" ? WRITE_OUTPUT_UK : WRITE_OUTPUT;
@@ -1034,7 +1069,9 @@
 
   const commands = {
     get_state() {
-      return clone(state);
+      const snapshot = clone(state);
+      delete snapshot.history;
+      return snapshot;
     },
     get_settings() {
       return clone(state.settings);
@@ -1055,18 +1092,29 @@
       return clone(state);
     },
     set_source_text(args) {
-      state.sourceText = String((args && args.text) || "");
-      if (state.sourceText.trim()) state.detectedLanguage = "en";
-      else state.detectedLanguage = null;
-      return clone(state);
+      const text = String((args && args.text) || "");
+      if (text === state.sourceText) return null;
+      state.sourceText = text;
+      emit({ type: "sourceText", value: text });
+      if (!text.trim()) {
+        state.translatedText = "";
+        emit({ type: "translatedText", value: "" });
+      }
+      // A result for the previous text must never land in the pane.
+      if (state.isTranslating) commands.cancel();
+      state.detectedLanguage = text.trim() ? "en" : null;
+      emit({ type: "detected", value: state.detectedLanguage || "" });
+      return null;
     },
     set_source_language(args) {
       state.sourceLanguage = String((args && args.code) || "auto");
+      state.settings.lastSourceCode = state.sourceLanguage;
       state.detectedLanguage = state.sourceLanguage === "auto" ? "en" : null;
       return clone(state);
     },
     set_target_language(args) {
       state.targetLanguage = String((args && args.code) || "uk");
+      state.settings.lastTargetCode = state.targetLanguage;
       return clone(state);
     },
     swap_languages() {
@@ -1078,22 +1126,27 @@
       state.translatedText = "";
       state.tokensPerSecond = null;
       state.lastDurationMs = null;
+      state.settings.lastSourceCode = state.sourceLanguage;
+      state.settings.lastTargetCode = state.targetLanguage;
       emit({ type: "languages", value: { source: state.sourceLanguage, target: state.targetLanguage } });
       emit({ type: "stateChanged" });
       return clone(state);
     },
     set_style(args) {
       state.style = String((args && args.style) || "auto");
+      state.settings.lastStyle = state.style;
       emit({ type: "style", value: state.style });
       return clone(state);
     },
     set_tone(args) {
       state.tone = String((args && args.tone) || "standard");
+      state.settings.lastTone = state.tone;
       emit({ type: "tone", value: state.tone });
       return clone(state);
     },
     set_result_view(args) {
       state.resultView = String((args && args.mode) || "preview");
+      state.settings.resultView = state.resultView;
       emit({ type: "resultView", value: state.resultView });
       return clone(state);
     },
@@ -1117,10 +1170,12 @@
     },
     cancel() {
       stopTranslate();
+      if (!state.isTranslating) return null;
       state.isTranslating = false;
+      state.incomplete = !!state.translatedText;
+      emit({ type: "translatedText", value: state.translatedText });
       emit({ type: "translating", value: false });
-      emit({ type: "stateChanged" });
-      return clone(state);
+      return null;
     },
     translate_clipboard() {
       state.sourceText = "The quarterly report is ready for review.";
@@ -1139,28 +1194,13 @@
       return clone(state);
     },
     copy_translation() {
-      const text = state.translatedText;
-      if (navigator.clipboard && navigator.clipboard.writeText && text) {
-        navigator.clipboard.writeText(text).catch(() => {});
-      }
-      emit({ type: "copyFeedback", value: tr("Translation copied") });
-      return true;
+      return writeClipboard(state.translatedText, tr("Translation copied"));
     },
     copy_source() {
-      const text = state.sourceText;
-      if (navigator.clipboard && navigator.clipboard.writeText && text) {
-        navigator.clipboard.writeText(text).catch(() => {});
-      }
-      emit({ type: "copyFeedback", value: tr("Source text copied") });
-      return true;
+      return writeClipboard(state.sourceText, tr("Source text copied"));
     },
     copy_text(args) {
-      const text = (args && args.text) || "";
-      if (navigator.clipboard && navigator.clipboard.writeText && text) {
-        navigator.clipboard.writeText(text).catch(() => {});
-      }
-      emit({ type: "copyFeedback", value: tr("Copied") });
-      return true;
+      return writeClipboard((args && args.text) || "", tr("Copied"));
     },
     read_clipboard() {
       return DEMO_SOURCE;
@@ -1319,7 +1359,15 @@
     },
     save_settings(args) {
       const incoming = args && args.settings ? args.settings : {};
-      state.settings = Object.assign({}, state.settings, incoming);
+      const next = Object.assign({}, state.settings, incoming);
+      checkHotkeys(next);
+      state.settings = next;
+      // Mirrors AppController::save_settings: the saved choices become live.
+      state.resultView = next.resultView;
+      state.style = next.lastStyle;
+      state.tone = next.lastTone;
+      state.sourceLanguage = next.lastSourceCode;
+      state.targetLanguage = next.lastTargetCode;
       if (!state.settings.model) state.settings.model = "hy-mt2:7b";
       state.hotkeyMessage = "";
       state.selectionHotkeyMessage = "";
@@ -1388,9 +1436,10 @@
     },
     cancel_write() {
       clearTimeout(writeTimer);
+      clearTimeout(writeChunkTimer);
+      if (!state.write.inProgress) return null;
       state.write.inProgress = false;
-      state.write.error = null;
-      emit({ type: "stateChanged" });
+      emitWrite();
       return true;
     },
     history_list() {

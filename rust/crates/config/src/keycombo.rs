@@ -52,9 +52,17 @@ impl KeyCombo {
         parts.join("+")
     }
 
-    /// True when a usable key with at least one of Ctrl/Alt is present.
+    /// True when the key can be registered and at least one of Ctrl/Alt is held.
+    ///
+    /// Uses the same table as the registration itself ([`key_code`]), so a combo
+    /// that passes here can never be refused later for having an unknown key.
     pub fn is_valid(&self) -> bool {
-        !self.key.is_empty() && (self.ctrl || self.alt)
+        self.has_ctrl_or_alt() && key_code(&self.key).is_some()
+    }
+
+    /// Whether at least one of the required modifiers is present.
+    pub fn has_ctrl_or_alt(&self) -> bool {
+        self.ctrl || self.alt
     }
 
     /// Default translate shortcut: Ctrl+Alt+T.
@@ -67,13 +75,25 @@ impl KeyCombo {
         }
     }
 
-    /// Default selection translate shortcut: Ctrl+Alt+C.
+    /// Default selection translate shortcut of a fresh installation: Ctrl+Alt+D.
+    ///
+    /// Windows reports AltGr as Ctrl+Alt, so the previous default swallowed the
+    /// letter typed with AltGr+C ("ć" on Polish keyboards). No standard layout
+    /// of an interface language types a character with AltGr+D.
     pub fn selection() -> Self {
         Self {
-            key: "c".to_string(),
+            key: "d".to_string(),
             ctrl: true,
             alt: true,
             ..Self::default()
+        }
+    }
+
+    /// Selection shortcut of installations made before the default changed.
+    pub fn legacy_selection() -> Self {
+        Self {
+            key: "c".to_string(),
+            ..Self::selection()
         }
     }
 
@@ -192,9 +212,108 @@ fn modifiers(value: Option<&Value>) -> (bool, bool, bool, bool) {
     )
 }
 
+/// W3C `KeyboardEvent.code` name for a [`KeyCombo::key`], and whether typing it
+/// on a US layout needs Shift. `None` when the key cannot be registered.
+///
+/// This is the only key table: both [`KeyCombo::is_valid`] and the platform
+/// registration read it.
+pub fn key_code(key: &str) -> Option<(String, bool)> {
+    let value = if key == " " { "space" } else { key.trim() };
+    let mut characters = value.chars();
+    let character = characters.next()?;
+    if characters.next().is_none() {
+        if character.is_ascii_alphabetic() {
+            return Some((format!("Key{}", character.to_ascii_uppercase()), false));
+        }
+        if character.is_ascii_digit() {
+            return Some((format!("Digit{character}"), false));
+        }
+        return punctuation_code(character).map(|(name, shift)| (name.to_string(), shift));
+    }
+    let lowered = value.to_ascii_lowercase();
+    let name = match lowered.as_str() {
+        "space" => "Space",
+        "tab" => "Tab",
+        "enter" | "return" => "Enter",
+        "escape" | "esc" => "Escape",
+        "backspace" => "Backspace",
+        "delete" | "del" => "Delete",
+        "insert" | "ins" => "Insert",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" | "pgup" | "prior" => "PageUp",
+        "pagedown" | "pgdn" | "next" => "PageDown",
+        "left" | "arrowleft" => "ArrowLeft",
+        "up" | "arrowup" => "ArrowUp",
+        "right" | "arrowright" => "ArrowRight",
+        "down" | "arrowdown" => "ArrowDown",
+        "printscreen" | "print" => "PrintScreen",
+        "menu" => "ContextMenu",
+        "pause" => "Pause",
+        "capslock" => "CapsLock",
+        "numlock" => "NumLock",
+        "scrolllock" => "ScrollLock",
+        "plus" => return Some(("Equal".to_string(), true)),
+        "minus" => "Minus",
+        "comma" => "Comma",
+        "period" => "Period",
+        "slash" => "Slash",
+        "backslash" => "Backslash",
+        "semicolon" => "Semicolon",
+        "quote" => "Quote",
+        "grave" => "Backquote",
+        "bracketleft" => "BracketLeft",
+        "bracketright" => "BracketRight",
+        _ => return function_key_number(&lowered).map(|number| (format!("F{number}"), false)),
+    };
+    Some((name.to_string(), false))
+}
+
+/// US-layout position of a punctuation character and whether it needs Shift.
+fn punctuation_code(character: char) -> Option<(&'static str, bool)> {
+    let value = match character {
+        ';' => ("Semicolon", false),
+        '=' => ("Equal", false),
+        ',' => ("Comma", false),
+        '-' => ("Minus", false),
+        '.' => ("Period", false),
+        '/' => ("Slash", false),
+        '`' => ("Backquote", false),
+        '[' => ("BracketLeft", false),
+        '\\' => ("Backslash", false),
+        ']' => ("BracketRight", false),
+        '\'' => ("Quote", false),
+        '!' => ("Digit1", true),
+        '@' => ("Digit2", true),
+        '#' => ("Digit3", true),
+        '$' => ("Digit4", true),
+        '%' => ("Digit5", true),
+        '^' => ("Digit6", true),
+        '&' => ("Digit7", true),
+        '*' => ("Digit8", true),
+        '(' => ("Digit9", true),
+        ')' => ("Digit0", true),
+        ':' => ("Semicolon", true),
+        '+' => ("Equal", true),
+        '<' => ("Comma", true),
+        '_' => ("Minus", true),
+        '>' => ("Period", true),
+        '?' => ("Slash", true),
+        '~' => ("Backquote", true),
+        '{' => ("BracketLeft", true),
+        '|' => ("Backslash", true),
+        '}' => ("BracketRight", true),
+        '"' => ("Quote", true),
+        _ => return None,
+    };
+    Some(value)
+}
+
 /// Return the canonical lower-case key name, or an empty string when unusable.
 fn normalize_key(value: &Value) -> String {
     let text = match value {
+        // The browser reports the space bar as the character itself.
+        Value::String(text) if text == " " => return "space".to_string(),
         Value::String(text) => text.trim(),
         _ => return String::new(),
     };
@@ -265,9 +384,13 @@ const NAMED_KEYS: &[(&str, &str)] = &[
     ("home", "Home"),
     ("end", "End"),
     ("left", "Left"),
+    ("arrowleft", "Left"),
     ("right", "Right"),
+    ("arrowright", "Right"),
     ("up", "Up"),
+    ("arrowup", "Up"),
     ("down", "Down"),
+    ("arrowdown", "Down"),
     ("pageup", "Page Up"),
     ("pgup", "Page Up"),
     ("pagedown", "Page Down"),
@@ -352,14 +475,53 @@ mod tests {
         assert_eq!(
             selection,
             KeyCombo {
-                key: "c".to_string(),
+                key: "d".to_string(),
                 ctrl: true,
                 alt: true,
                 ..KeyCombo::default()
             }
         );
-        assert_eq!(selection.display(), "Ctrl+Alt+C");
+        assert_eq!(selection.display(), "Ctrl+Alt+D");
         assert!(selection.is_valid());
+        assert_eq!(KeyCombo::legacy_selection().display(), "Ctrl+Alt+C");
+    }
+
+    /// Windows reports AltGr as Ctrl+Alt: a default on one of these letters
+    /// would swallow a character of a shipped interface language.
+    #[test]
+    fn default_shortcuts_do_not_swallow_altgr_letters() {
+        // AltGr letters of the standard uk, de, fr, es, pl, pt and it layouts.
+        const ALTGR_LETTERS: &str = "acelnosxzuqem";
+        for combo in [KeyCombo::standard(), KeyCombo::selection()] {
+            assert!(!ALTGR_LETTERS.contains(&combo.key), "{}", combo.display());
+        }
+    }
+
+    #[test]
+    fn unregistrable_keys_are_invalid_and_browser_names_are_accepted() {
+        let with = |key: &str| KeyCombo {
+            key: key.to_string(),
+            ctrl: true,
+            alt: true,
+            ..KeyCombo::default()
+        };
+        for key in ["е", "ф", "є", "dead", "definitely-not-a-key", "f25", ""] {
+            assert!(!with(key).is_valid(), "{key:?}");
+        }
+        for key in [
+            "arrowleft",
+            "arrowright",
+            "arrowup",
+            "arrowdown",
+            " ",
+            "space",
+            "+",
+        ] {
+            assert!(with(key).is_valid(), "{key:?}");
+        }
+        assert_eq!(key_code("arrowleft"), key_code("left"));
+        assert_eq!(with("arrowleft").display(), "Ctrl+Alt+Left");
+        assert_eq!(normalize(" "), "space");
     }
 
     #[test]

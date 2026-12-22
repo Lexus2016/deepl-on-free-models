@@ -48,6 +48,11 @@ jobs:
           python3 rust/scripts/gen_i18n.py --check
           python3 rust/scripts/check_i18n_keys.py
           python3 rust/scripts/check_shell_contract.py
+      - name: Test the interface in a browser
+        if: runner.os == 'Linux'
+        run: |
+          node --test rust/scripts/ui-tests/*.test.cjs
+          bash rust/ui/probe.sh
 
   installer:
     runs-on: windows-latest

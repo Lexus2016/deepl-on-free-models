@@ -81,7 +81,9 @@ impl Default for SecretStore {
 impl SecretStore {
     /// Open the platform store, falling back to a file when none is usable.
     pub fn new() -> Self {
-        let backend = if keyring_is_usable() {
+        let backend = if isolated_profile() {
+            file_backend()
+        } else if keyring_is_usable() {
             Backend::Keyring
         } else {
             file_backend()
@@ -126,9 +128,9 @@ impl SecretStore {
             Backend::Keyring => windows_compat::read(self, account),
             #[cfg(not(windows))]
             Backend::Keyring => keyring_read(account),
-            Backend::Dpapi | Backend::Plain => {
-                Ok(self.read_values().remove(account).unwrap_or_default())
-            }
+            Backend::Dpapi | Backend::Plain => self
+                .read_values()
+                .map(|mut stored| stored.values.remove(account).unwrap_or_default()),
         };
         match outcome {
             Ok(value) => value,
@@ -178,11 +180,11 @@ impl SecretStore {
             #[cfg(not(windows))]
             Backend::Keyring => keyring_delete(account),
             Backend::Dpapi | Backend::Plain => {
-                let mut values = self.read_values();
-                if values.remove(account).is_none() {
-                    return;
-                }
-                self.write_values(&values)
+                self.values_for_update()
+                    .and_then(|mut values| match values.remove(account) {
+                        Some(_) => self.write_values(&values),
+                        None => Ok(()),
+                    })
             }
         };
         if let Err(error) = outcome {
@@ -192,75 +194,72 @@ impl SecretStore {
 
     /// Add or replace one account in the file, preserving all others.
     fn write_values_entry(&self, account: &str, secret: &str) -> Result<(), StoreError> {
-        let mut values = self.read_values();
+        let mut values = self.values_for_update()?;
         values.insert(account.to_owned(), secret.to_owned());
         self.write_values(&values)
     }
 
-    /// Read every account from the file, degrading to an empty map on damage.
-    fn read_values(&self) -> BTreeMap<String, String> {
+    /// Every account, as the base of a rewrite.
+    ///
+    /// An unreadable file is an error, so the rewrite cannot drop the other
+    /// keys; a damaged one is kept as `<name>.bak` first.
+    fn values_for_update(&self) -> Result<BTreeMap<String, String>, StoreError> {
+        let stored = self.read_values()?;
+        if stored.damaged {
+            let mut backup = self.path.clone().into_os_string();
+            backup.push(".bak");
+            fs::copy(&self.path, PathBuf::from(backup))?;
+        }
+        Ok(stored.values)
+    }
+
+    /// Read every account from the file; damaged parts are skipped and flagged.
+    fn read_values(&self) -> Result<StoredValues, StoreError> {
         let raw = match fs::read_to_string(&self.path) {
             Ok(raw) => raw,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return BTreeMap::new(),
-            Err(error) => {
-                log::warn!(
-                    "could not read secret file {}: {error}",
-                    self.path.display()
-                );
-                return BTreeMap::new();
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(StoredValues::default())
             }
+            Err(error) => return Err(error.into()),
         };
-
-        let document: Value = match serde_json::from_str(&raw) {
-            Ok(document) => document,
-            Err(error) => {
-                log::warn!(
-                    "secret file {} is not valid JSON: {error}",
-                    self.path.display()
-                );
-                return BTreeMap::new();
-            }
+        let damaged = || {
+            log::warn!("secret file {} is damaged", self.path.display());
+            Ok(StoredValues {
+                damaged: true,
+                ..StoredValues::default()
+            })
         };
-
-        let object = match document.as_object() {
-            Some(object) => object,
-            None => {
-                log::warn!(
-                    "secret file {} does not contain an object",
-                    self.path.display()
-                );
-                return BTreeMap::new();
-            }
+        let Ok(Value::Object(object)) = serde_json::from_str::<Value>(&raw) else {
+            return damaged();
         };
-
         // Accept both the documented wrapper and a bare account map.
-        let stored = match object.get("values") {
-            Some(Value::Object(stored)) => stored,
-            Some(_) => {
-                log::warn!("secret file {} has no values object", self.path.display());
-                return BTreeMap::new();
-            }
-            None => object,
+        let accounts = match object.get("values") {
+            Some(Value::Object(accounts)) => accounts,
+            Some(_) => return damaged(),
+            None => &object,
         };
 
-        let mut values = BTreeMap::new();
-        for (account, value) in stored {
+        let mut stored = StoredValues::default();
+        for (account, value) in accounts {
             let Value::String(value) = value else {
                 continue;
             };
             match self.backend {
                 Backend::Dpapi => match decrypt(value) {
                     Some(plain) => {
-                        values.insert(account.clone(), plain);
+                        stored.values.insert(account.clone(), plain);
                     }
-                    None => log::warn!("could not decrypt secret {account:?}"),
+                    None => {
+                        log::warn!("could not decrypt secret {account:?}");
+                        stored.damaged = true;
+                    }
                 },
                 Backend::Keyring | Backend::Plain => {
-                    values.insert(account.clone(), value.clone());
+                    stored.values.insert(account.clone(), value.clone());
                 }
             }
         }
-        values
+        Ok(stored)
     }
 
     /// Replace the file with `values`, atomically and owner-only.
@@ -287,6 +286,25 @@ impl SecretStore {
         atomic::write_atomically(&self.path, payload.as_bytes(), Some(FILE_MODE))?;
         Ok(())
     }
+}
+
+/// Name of the variable that keeps a process out of the platform credential store.
+const FILE_SECRETS_VARIABLE: &str = "OFM_FILE_SECRETS";
+
+/// Whether API keys must stay in the profile directory.
+///
+/// `HOME` and `APPDATA` redirect the files of a test process but not the
+/// Keychain or the Credential Manager, which belong to the login session.
+fn isolated_profile() -> bool {
+    cfg!(test) || std::env::var_os(FILE_SECRETS_VARIABLE).is_some_and(|value| !value.is_empty())
+}
+
+/// Accounts read from the secret file.
+#[derive(Default)]
+struct StoredValues {
+    values: BTreeMap<String, String>,
+    /// Part of the file could not be understood and is missing from `values`.
+    damaged: bool,
 }
 
 /// The file backend for this platform: DPAPI when available, else plain.
@@ -565,6 +583,36 @@ mod tests {
         let values = document["values"].as_object().expect("values");
         assert_eq!(values.len(), 1);
         assert!(values.contains_key("account"));
+        assert_eq!(
+            fs::read_to_string(dir.join("secrets.json.bak")).expect("backup"),
+            "{not json"
+        );
+    }
+
+    /// A failed read must not turn the next write into a deletion of all keys.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_file_is_never_rewritten() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new("secrets-unreadable");
+        let path = dir.join("secrets.json");
+        let store = store_in(&dir);
+        store.write("provider:groq", "gsk-1");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("lock");
+        if fs::read(&path).is_ok() {
+            return; // root ignores the mode
+        }
+        store.write("provider:openai", "sk-2");
+        store.delete("provider:groq");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("unlock");
+        assert_eq!(store.read("provider:groq"), "gsk-1");
+        assert_eq!(store.read("provider:openai"), "");
+    }
+
+    #[test]
+    fn a_test_process_never_opens_the_platform_credential_store() {
+        assert_ne!(SecretStore::new().backend_name(), "keyring");
     }
 
     #[test]

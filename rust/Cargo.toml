@@ -36,7 +36,8 @@ env_logger = "0.11"
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+# Keep the default `panic = "unwind"`: a panic in a hotkey capture or a job must
+# end that worker, not the whole application.
 strip = true
 
 # Debug builds are for agents and tests, not for humans: with full debug info

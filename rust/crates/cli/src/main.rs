@@ -310,7 +310,10 @@ async fn translate(args: TextArgs) -> Result<(), String> {
     if output.warnings > 0 {
         eprintln!("{}", tf_warning(output.warnings));
     }
-    Ok(())
+    match output.interrupted_by {
+        Some(error) => Err(error.message()),
+        None => Ok(()),
+    }
 }
 
 fn tf_warning(count: usize) -> String {
@@ -341,6 +344,8 @@ async fn translate_file(args: FileArgs) -> Result<(), String> {
         .unwrap_or(&LanguageTable::AUTO);
     let fallback = resolved_fallback(&settings);
     let mut failures: usize = 0;
+    let mut translated = false;
+    let mut rejection: Option<String> = None;
 
     let written = DocumentTranslator::write(
         &document,
@@ -365,8 +370,18 @@ async fn translate_file(args: FileArgs) -> Result<(), String> {
                 tokio::runtime::Handle::current().block_on(translator.translate(request))
             }) {
                 Ok(output) => {
+                    if let Some(error) = output.interrupted_by {
+                        return Err(error.message());
+                    }
+                    translated = true;
                     failures += output.warnings;
                     Ok(output.text)
+                }
+                // The model cannot do this paragraph; the rest may still work.
+                Err(error) if error.kind == ofm_net::ErrorKind::Empty => {
+                    failures += 1;
+                    rejection.get_or_insert_with(|| error.message());
+                    Ok(paragraph.to_string())
                 }
                 Err(error) => Err(error.message()),
             }
@@ -377,6 +392,9 @@ async fn translate_file(args: FileArgs) -> Result<(), String> {
     .map_err(|error| error.message())?;
 
     println!("{}", written.display());
+    if let Some(message) = rejection.filter(|_| !translated) {
+        return Err(message);
+    }
     if failures > 0 {
         eprintln!("{}", tf_warning(failures));
     }

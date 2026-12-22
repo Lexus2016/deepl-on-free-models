@@ -76,8 +76,9 @@ def invoked_commands() -> dict[str, set[str]]:
     source = strip_comments(read(UI / "app.js"))
     calls: dict[str, set[str]] = {}
     # The frontend funnels everything through `invoke(name, args)` or the
-    # `send(name, args)` wrapper that reports errors as a toast.
-    call_sites = r"(?:invoke|send)\("
+    # `send(name, args)` wrapper that reports errors as a toast; `copyWith`
+    # wraps the clipboard commands.
+    call_sites = r"(?:invoke|send|copyWith)\("
     for match in re.finditer(call_sites + r"\s*[\"'`]([a-zA-Z0-9_]+)[\"'`]", source):
         calls.setdefault(match.group(1), set())
     # Argument keys: any `ident:` inside the argument object of the same call.

@@ -5,6 +5,8 @@
 //! `detail` sentences double as i18n keys: [`Provider::detail_key`] returns them
 //! verbatim and [`Provider::detail`] resolves them through `ofm-i18n`.
 
+use std::net::IpAddr;
+
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Wire protocol used to talk to a provider.
@@ -379,6 +381,43 @@ impl Default for BackendConfig {
 }
 
 impl BackendConfig {
+    /// Host of the configured server, without brackets around an IPv6 address.
+    fn host(&self) -> String {
+        let base = self.compatible_base();
+        let rest = base
+            .split_once("://")
+            .map_or(base.as_str(), |(_, rest)| rest);
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = authority.rsplit('@').next().unwrap_or_default();
+        match host.strip_prefix('[') {
+            Some(address) => address.split(']').next().unwrap_or_default(),
+            None => host.split(':').next().unwrap_or_default(),
+        }
+        .to_ascii_lowercase()
+    }
+
+    /// Whether the server runs on this computer.
+    pub fn is_loopback(&self) -> bool {
+        let host = self.host();
+        host == "localhost"
+            || host.ends_with(".localhost")
+            || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    }
+
+    /// Whether the server runs on this computer or in the local network, where
+    /// one model usually answers one request at a time.
+    pub fn is_local_endpoint(&self) -> bool {
+        let host = self.host();
+        if self.is_loopback() || host.ends_with(".local") {
+            return true;
+        }
+        match host.parse::<IpAddr>() {
+            Ok(IpAddr::V4(ip)) => ip.is_private() || ip.is_link_local(),
+            Ok(IpAddr::V6(ip)) => (ip.segments()[0] & 0xfe00) == 0xfc00,
+            Err(_) => !host.contains('.'),
+        }
+    }
+
     /// Base URL without trailing slashes, falling back to the kind default.
     pub fn compatible_base(&self) -> String {
         let mut value = self.base_url.trim().to_string();
@@ -768,5 +807,36 @@ mod tests {
         };
         assert!(a.uses_same_endpoint(&b));
         assert!(!a.uses_same_endpoint(&c));
+    }
+
+    /// The same vectors as `StabilityTests.testLocalEndpointsAreRecognised`.
+    #[test]
+    fn local_endpoints_are_recognised() {
+        let config = |url: &str| BackendConfig {
+            base_url: url.to_string(),
+            ..BackendConfig::default()
+        };
+        for url in [
+            "http://127.0.0.1:11434",
+            "http://localhost:1234/v1",
+            "http://[::1]:11434",
+            "http://192.168.1.5:8080",
+            "http://10.0.0.2",
+            "http://172.20.0.1",
+            "http://mac-studio.local:11434",
+            "http://nas:11434",
+        ] {
+            assert!(config(url).is_local_endpoint(), "{url}");
+        }
+        for url in [
+            "https://api.groq.com/openai/v1",
+            "https://openrouter.ai/api/v1",
+            "http://172.40.0.1",
+            "https://8.8.8.8",
+        ] {
+            assert!(!config(url).is_local_endpoint(), "{url}");
+        }
+        assert!(config("http://127.0.0.1:11434").is_loopback());
+        assert!(!config("http://192.168.1.5:8080").is_loopback());
     }
 }

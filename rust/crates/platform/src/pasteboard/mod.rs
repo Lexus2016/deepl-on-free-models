@@ -11,7 +11,7 @@ pub mod html;
 pub mod rtf;
 
 pub use clipboard::{
-    clipboard_markdown, clipboard_text, markdown_from_sources, set_clipboard_text,
+    clipboard_markdown, clipboard_text, markdown_from_sources, set_clipboard_text, ClipboardError,
 };
 pub use html::{html_to_markdown, looks_like_html};
 pub use rtf::rtf_to_markdown;

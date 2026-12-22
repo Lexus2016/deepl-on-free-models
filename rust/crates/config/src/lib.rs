@@ -27,7 +27,7 @@ pub mod providers;
 pub mod settings;
 
 pub use catalog::{CatalogEntry, ModelCatalog, PromptFamily};
-pub use keycombo::KeyCombo;
+pub use keycombo::{key_code, KeyCombo};
 pub use providers::{BackendConfig, BackendKind, Provider};
 pub use settings::AppSettings;
 

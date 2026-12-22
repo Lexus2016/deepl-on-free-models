@@ -17,14 +17,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use log::{debug, info, warn};
 use serde_json::{json, Value};
 use tokio::runtime::Runtime;
 
-use ofm_config::{AppSettings, CatalogEntry, ModelCatalog, Provider};
+use ofm_config::{AppSettings, CatalogEntry, KeyCombo, ModelCatalog, Provider};
 use ofm_docs::{DocumentKind, DocumentTranslator};
 use ofm_i18n::{t, t_in, tf, AppLanguage, Language, LanguageTable};
 use ofm_net::{CancelFlag, Translator};
@@ -44,6 +44,47 @@ type CacheKey = (String, String, String, String, String, String, bool);
 /// would re-render Markdown dozens of times a second for no visible gain.
 const PARTIAL_INTERVAL: Duration = Duration::from_millis(120);
 
+/// Longest wait for the hotkey thread to answer a change of the shortcuts.
+const HOTKEY_ANSWER: Duration = Duration::from_secs(3);
+
+/// A capture older than this belongs to a press the user has given up on.
+const STALE_CAPTURE: Duration = Duration::from_secs(8);
+
+/// Installs a new pair of shortcuts, or says why it cannot.
+type HotkeyInstaller =
+    Box<dyn Fn(&KeyCombo, &KeyCombo) -> Result<(), String> + Send + Sync + 'static>;
+
+/// The clipboard and the selection of other programs.
+///
+/// Injected so that a test never reads or replaces the user's clipboard.
+trait Desktop: Send + Sync {
+    /// Clipboard content as Markdown, else as plain text.
+    fn clipboard(&self) -> Option<String>;
+    /// Replace the clipboard; `false` when it could not be written.
+    fn copy(&self, text: &str, html: Option<&str>) -> bool;
+    /// Text selected in the foreground program.
+    fn selection(&self) -> Option<String>;
+}
+
+/// The real desktop.
+#[cfg_attr(test, allow(dead_code))]
+struct SystemDesktop;
+
+impl Desktop for SystemDesktop {
+    fn clipboard(&self) -> Option<String> {
+        ofm_platform::pasteboard::clipboard_markdown()
+            .or_else(ofm_platform::pasteboard::clipboard_text)
+    }
+
+    fn copy(&self, text: &str, html: Option<&str>) -> bool {
+        ofm_platform::pasteboard::set_clipboard_text(text, html, None).is_ok()
+    }
+
+    fn selection(&self) -> Option<String> {
+        ofm_platform::selection::capture(Duration::from_millis(900))
+    }
+}
+
 /// Everything the controller owns. Cloned as an `Arc` into every job.
 struct Inner {
     runtime: Runtime,
@@ -54,6 +95,9 @@ struct Inner {
     translator: Arc<Translator>,
     events: tokio::sync::broadcast::Sender<AppEvent>,
     speaker: Mutex<Speaker>,
+    desktop: Box<dyn Desktop>,
+    /// Set by the shell that owns the global shortcuts.
+    hotkeys: OnceLock<HotkeyInstaller>,
 
     // translate tab
     cancel: Mutex<Option<CancelFlag>>,
@@ -64,6 +108,10 @@ struct Inner {
     /// take `cancel` and then `state`, the same outermost-first order.
     translate_lock: Mutex<()>,
     generation: AtomicU64,
+    /// Everything the running job has translated. The pane is repainted less
+    /// often, so this is what a stopped or failed job leaves behind. Written
+    /// only while `cancel` is held.
+    streamed: Mutex<String>,
     debounce: AtomicU64,
     cache: Mutex<Option<CacheKey>>,
 
@@ -92,19 +140,49 @@ pub struct AppController {
 impl AppController {
     /// Create the controller: loads settings and history, starts the async
     /// runtime and prepares the translator.
+    #[cfg(not(test))]
     pub fn new() -> Self {
-        Self::build(None, StartupLocation::new())
+        Self::build(None, StartupLocation::new(), Box::new(SystemDesktop))
+    }
+
+    /// In a test build there is no way to the real profile: this one is empty
+    /// and temporary, with its own clipboard and login items.
+    #[cfg(test)]
+    pub fn new() -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "ofm-app-default-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        Self::with_directory(&directory)
     }
 
     /// Controller whose settings, history and secrets live in `directory`.
     ///
-    /// Tests use this so they never read or write the real user profile (which
-    /// is read-only in a sandbox, making key storage silently fail).
+    /// Tests use this so they never read or write the real user profile. The
+    /// login item is kept inside `directory` as well.
     pub fn with_directory(directory: &Path) -> Self {
-        Self::build(Some(directory.to_path_buf()), StartupLocation::new())
+        #[cfg(test)]
+        let desktop = Box::new(tests_support::FakeDesktop::default());
+        #[cfg(not(test))]
+        let desktop = Box::new(SystemDesktop);
+        Self::build(
+            Some(directory.to_path_buf()),
+            StartupLocation::with_root(directory),
+            desktop,
+        )
     }
 
-    fn build(directory: Option<PathBuf>, startup: StartupLocation) -> Self {
+    fn build(
+        directory: Option<PathBuf>,
+        startup: StartupLocation,
+        desktop: Box<dyn Desktop>,
+    ) -> Self {
+        assert!(
+            directory.is_some() || !cfg!(test),
+            "a test must not open the real profile"
+        );
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .thread_name("ofm-worker")
@@ -140,15 +218,10 @@ impl AppController {
             style: settings.last_style.clone(),
             tone: settings.last_tone.clone(),
             result_view: settings.result_view.clone(),
-            history: history.entries(),
             history_error: history.has_storage_error(),
             settings: settings.clone(),
             ..AppState::default()
         };
-
-        // API keys live in the secret store, never in settings.json.
-        settings.api_key = secrets.read(&settings.provider.key_account());
-        settings.fallback_api_key = secrets.read(&settings.fallback_provider.key_account());
 
         let (events, _) = tokio::sync::broadcast::channel(256);
 
@@ -162,9 +235,12 @@ impl AppController {
                 translator: Arc::new(Translator::new()),
                 events,
                 speaker: Mutex::new(Speaker::new()),
+                desktop,
+                hotkeys: OnceLock::new(),
                 cancel: Mutex::new(None),
                 translate_lock: Mutex::new(()),
                 generation: AtomicU64::new(0),
+                streamed: Mutex::new(String::new()),
                 debounce: AtomicU64::new(0),
                 cache: Mutex::new(None),
                 file_cancel: Mutex::new(None),
@@ -210,14 +286,19 @@ impl AppController {
                 .write()
                 .unwrap_or_else(|poison| poison.into_inner());
             mutate(&mut guard);
-            match &self.inner.settings_path {
-                Some(path) => guard.save_to(path),
-                None => guard.save(),
-            }
+            self.persist(&guard);
             guard.clone()
         };
         let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
         state.settings = snapshot;
+    }
+
+    /// Write the settings to the profile this controller was opened with.
+    fn persist(&self, settings: &AppSettings) {
+        match &self.inner.settings_path {
+            Some(path) => settings.save_to(path),
+            None => settings.save(),
+        }
     }
 
     fn emit(&self, event: AppEvent) {
@@ -355,6 +436,7 @@ impl AppController {
                 state.warning_count = 0;
                 state.completed = 0;
                 state.total = 0;
+                state.incomplete = false;
             }
             true
         };
@@ -383,7 +465,7 @@ impl AppController {
             (state.is_translating, state.source_language == "auto")
         };
         if translating {
-            self.cancel();
+            self.stop_translation(false);
         }
         if auto_source {
             self.detect_language_now();
@@ -449,15 +531,13 @@ impl AppController {
     }
 
     /// Swap the two languages and the two panes, then translate again.
+    ///
+    /// A translation that is still running or was cut short does not contain the
+    /// whole text, so then only the languages change places.
     pub fn swap_languages(&self) {
-        let (source, target, source_text, translated) = {
+        let (source, target) = {
             let state = self.state_guard();
-            (
-                state.source_language.clone(),
-                state.target_language.clone(),
-                state.source_text.clone(),
-                state.translated_text.clone(),
-            )
+            (state.source_language.clone(), state.target_language.clone())
         };
 
         let resolved_source = if source == "auto" {
@@ -477,9 +557,10 @@ impl AppController {
             state.source_language = target.clone();
             state.target_language = resolved_source.clone();
             state.detected_language = None;
-            if !translated.trim().is_empty() {
-                state.source_text = translated;
-                state.translated_text = source_text;
+            let finished = !state.is_translating && !state.incomplete;
+            if finished && !state.translated_text.trim().is_empty() {
+                let state = &mut *state;
+                std::mem::swap(&mut state.source_text, &mut state.translated_text);
             }
         }
         let (new_source, new_target) = (target.clone(), resolved_source.clone());
@@ -625,7 +706,7 @@ impl AppController {
 
     /// Clear the source, the translation and every metric.
     pub fn clear_source(&self) {
-        self.cancel();
+        self.stop_translation(false);
         self.inner.debounce.fetch_add(1, Ordering::SeqCst);
         {
             let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
@@ -639,6 +720,7 @@ impl AppController {
             state.tokens_per_second = None;
             state.last_duration_ms = None;
             state.using_fallback = false;
+            state.incomplete = false;
         }
         *self.inner.cache.lock().unwrap_or_else(|p| p.into_inner()) = None;
 
@@ -707,8 +789,14 @@ impl AppController {
         translate_now(&self.inner, force);
     }
 
-    /// Cancel the running translation.
+    /// Stop the running translation and keep what is already translated.
     pub fn cancel(&self) {
+        self.stop_translation(true);
+    }
+
+    /// Stop the running translation. Without `keep_text` its text is for
+    /// another source and disappears.
+    fn stop_translation(&self, keep_text: bool) {
         // Same outer lock as `translate_now`, so a start cannot interleave with
         // this cancel.  The job lock is released before `state` is taken.
         let _start = self
@@ -716,27 +804,36 @@ impl AppController {
             .translate_lock
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        let streamed;
         {
             let mut cancel = self.inner.cancel.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(flag) = cancel.take() {
                 flag.store(true, Ordering::SeqCst);
             }
+            // Under the job lock, so no callback of the old job runs after it.
+            self.inner.generation.fetch_add(1, Ordering::SeqCst);
+            streamed = std::mem::take(
+                &mut *self
+                    .inner
+                    .streamed
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()),
+            );
         }
-        self.inner.generation.fetch_add(1, Ordering::SeqCst);
         self.inner.debounce.fetch_add(1, Ordering::SeqCst);
-        {
+        let text = {
             let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
             if !state.is_translating {
                 return;
             }
             state.is_translating = false;
-            state.translated_text.clear();
+            state.translated_text = if keep_text { streamed } else { String::new() };
+            state.incomplete = !state.translated_text.trim().is_empty();
             state.completed = 0;
             state.total = 0;
-        }
-        self.emit(AppEvent::TranslatedText {
-            value: String::new(),
-        });
+            state.translated_text.clone()
+        };
+        self.emit(AppEvent::TranslatedText { value: text });
         self.emit(AppEvent::Translating { value: false });
         self.emit(AppEvent::Progress {
             completed: 0,
@@ -747,45 +844,72 @@ impl AppController {
     // ---------------------------------------------------------- clipboard
 
     /// Copy the translation in the flavour of the active view.
-    pub fn copy_translation(&self) {
+    ///
+    /// # Errors
+    ///
+    /// A localised message when the clipboard did not take the text.
+    pub fn copy_translation(&self) -> Result<(), String> {
         let (markdown, mode) = {
             let state = self.state_guard();
             (state.translated_text.clone(), state.result_view.clone())
         };
         if markdown.trim().is_empty() {
-            return;
+            return Ok(());
         }
         let (plain, html) = render_flavours(&markdown, &mode);
-        ofm_platform::pasteboard::set_clipboard_text(&plain, html.as_deref(), None);
+        self.copy(&plain, html.as_deref())?;
         self.emit(AppEvent::CopyFeedback {
             value: t("Translation copied").to_string(),
         });
+        Ok(())
     }
 
     /// Copy the source text as it is.
-    pub fn copy_source(&self) {
+    ///
+    /// # Errors
+    ///
+    /// A localised message when the clipboard did not take the text.
+    pub fn copy_source(&self) -> Result<(), String> {
         let text = self.state_guard().source_text.clone();
         if text.trim().is_empty() {
-            return;
+            return Ok(());
         }
-        ofm_platform::pasteboard::set_clipboard_text(&text, None, None);
+        self.copy(&text, None)?;
         self.emit(AppEvent::CopyFeedback {
             value: t("Source text copied").to_string(),
         });
+        Ok(())
+    }
+
+    /// Put any text on the clipboard.
+    ///
+    /// # Errors
+    ///
+    /// A localised message when the clipboard did not take the text.
+    pub fn copy_text(&self, text: &str) -> Result<(), String> {
+        self.copy(text, None)
+    }
+
+    fn copy(&self, text: &str, html: Option<&str>) -> Result<(), String> {
+        if self.inner.desktop.copy(text, html) {
+            return Ok(());
+        }
+        Err(t("Nothing was copied: another app is using the clipboard. Try again.").to_string())
+    }
+
+    /// Clipboard content as Markdown (rich text) or plain text.
+    pub fn clipboard(&self) -> Option<String> {
+        self.inner.desktop.clipboard()
     }
 
     /// Translate whatever the clipboard holds (rich text becomes Markdown).
     pub fn translate_clipboard(&self) {
-        let text = ofm_platform::pasteboard::clipboard_markdown()
-            .or_else(ofm_platform::pasteboard::clipboard_text)
-            .unwrap_or_default();
+        let text = self.clipboard().unwrap_or_default();
         if text.trim().is_empty() {
             self.report_error(t("The clipboard is empty."));
             return;
         }
-        self.set_tab("translate");
-        self.set_source_text(&text);
-        self.translate(true);
+        self.translate_captured(&text);
     }
 
     /// Capture the selection of the foreground app and translate it.
@@ -794,17 +918,39 @@ impl AppController {
             self.report_error(t("Selected text is only captured on Windows."));
             return;
         }
-        let captured = ofm_platform::selection::capture(Duration::from_millis(900));
-        self.set_tab("translate");
-        match captured {
-            Some(text) if !text.trim().is_empty() => {
-                self.set_source_text(&text);
-                self.translate(true);
-            }
-            _ => self.report_error(t(
-                "Could not read the selection. Copy it manually and use Translate clipboard.",
-            )),
+        let started = Instant::now();
+        let captured = self.inner.desktop.selection();
+        if started.elapsed() >= STALE_CAPTURE {
+            // The shortcuts were given back long ago; do not replace what the
+            // user has been doing since.
+            warn!(
+                "dropping a selection that arrived after {:?}",
+                started.elapsed()
+            );
+            return;
         }
+        match captured {
+            Some(text) if !text.trim().is_empty() => self.translate_captured(&text),
+            _ => {
+                self.set_tab("translate");
+                self.report_error(t(
+                    "Could not read the selection. Copy it manually and use Translate clipboard.",
+                ));
+            }
+        }
+    }
+
+    /// Show and translate text that came from another program.
+    fn translate_captured(&self, text: &str) {
+        self.set_tab("translate");
+        if self.source_text() == text {
+            // The same text again is still an answer to the shortcut.
+            self.emit(AppEvent::SourceText {
+                value: text.to_string(),
+            });
+        }
+        self.set_source_text(text);
+        self.translate(true);
     }
 
     // -------------------------------------------------------------- speech
@@ -1054,7 +1200,7 @@ impl AppController {
             // `apply_provider` clears the session key; the settings dialog and
             // the next request need the key of the provider now selected.
             settings.api_key = self.inner.secrets.read(&settings.provider.key_account());
-            settings.save();
+            self.persist(&settings);
             let snapshot = settings.clone();
             drop(settings);
             let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
@@ -1088,10 +1234,7 @@ impl AppController {
             let key = format!("model.{}", settings.provider.value());
             settings.remembered.insert(key, model_id.to_string());
             settings.model = model_id.to_string();
-            match &self.inner.settings_path {
-                Some(path) => settings.save_to(path),
-                None => settings.save(),
-            }
+            self.persist(&settings);
             settings.clone()
         };
         {
@@ -1137,10 +1280,9 @@ impl AppController {
             .settings_path
             .clone()
             .unwrap_or_else(AppSettings::default_path);
-        let history_path = HistoryStore::default_path();
         json!({
             "settingsPath": settings_path.to_string_lossy(),
-            "historyPath": history_path.to_string_lossy(),
+            "historyPath": self.inner.history.path().to_string_lossy(),
             "secretBackend": self.inner.secrets.backend_name(),
             "version": env!("CARGO_PKG_VERSION"),
             "interfaceLanguage": ofm_i18n::current_language().code(),
@@ -1159,8 +1301,14 @@ impl AppController {
     /// * switching the provider restores that provider's remembered base URL and
     ///   model instead of carrying the previous provider's values across;
     /// * the key field shows the key of the provider now selected.
-    pub fn save_settings(&self, mut settings: AppSettings) {
+    ///
+    /// # Errors
+    ///
+    /// A localised message when a changed shortcut cannot be used. Nothing is
+    /// saved then, and the previous shortcuts keep working.
+    pub fn save_settings(&self, mut settings: AppSettings) -> Result<(), String> {
         let current = self.settings().clone();
+        self.install_hotkeys(&current, &settings)?;
         let provider_changed = settings.provider != current.provider;
         let fallback_changed = settings.fallback_provider != current.fallback_provider;
 
@@ -1237,10 +1385,10 @@ impl AppController {
         }
 
         // Keep the outgoing keys when the provider changed, then store the new ones.
-        if provider_changed && !current.api_key.trim().is_empty() {
+        if provider_changed {
             self.store_key(current.provider, &current.api_key);
         }
-        if fallback_changed && !current.fallback_api_key.trim().is_empty() {
+        if fallback_changed {
             self.store_key(current.fallback_provider, &current.fallback_api_key);
         }
         if settings.fallback_provider == settings.provider {
@@ -1248,21 +1396,25 @@ impl AppController {
             // authoritative; an empty fallback field must never delete it, or
             // authorisation is gone after a restart.
             let key = if settings.api_key.trim().is_empty() {
-                settings.fallback_api_key.clone()
+                &settings.fallback_api_key
             } else {
-                settings.api_key.clone()
+                &settings.api_key
             };
-            self.store_key(settings.provider, &key);
+            let cleared = !provider_changed && !current.api_key.trim().is_empty();
+            self.replace_key(settings.provider, key, cleared);
         } else {
-            self.store_key(settings.provider, &settings.api_key);
-            self.store_key(settings.fallback_provider, &settings.fallback_api_key);
+            let cleared = !provider_changed && !current.api_key.trim().is_empty();
+            self.replace_key(settings.provider, &settings.api_key, cleared);
+            let cleared = !fallback_changed && !current.fallback_api_key.trim().is_empty();
+            self.replace_key(
+                settings.fallback_provider,
+                &settings.fallback_api_key,
+                cleared,
+            );
         }
 
         let language = settings.interface_language;
-        match &self.inner.settings_path {
-            Some(path) => settings.save_to(path),
-            None => settings.save(),
-        }
+        self.persist(&settings);
         ofm_i18n::set_language(language);
         {
             let mut guard = self
@@ -1288,6 +1440,57 @@ impl AppController {
             value: language.code().to_string(),
         });
         self.check_connection();
+        Ok(())
+    }
+
+    /// Check a changed pair of shortcuts and hand it to the shell.
+    ///
+    /// Shortcuts the dialog did not touch are not judged, so a stored one that
+    /// does not work cannot block every other setting.
+    fn install_hotkeys(&self, current: &AppSettings, next: &AppSettings) -> Result<(), String> {
+        let pair =
+            |settings: &AppSettings| (settings.hot_key.clone(), settings.selection_hot_key.clone());
+        if pair(current) == pair(next) {
+            return Ok(());
+        }
+        for (old, new) in [
+            (&current.hot_key, &next.hot_key),
+            (&current.selection_hot_key, &next.selection_hot_key),
+        ] {
+            if old != new && !new.is_valid() {
+                return Err(if new.has_ctrl_or_alt() {
+                    t("This key cannot be used in a global shortcut.").to_string()
+                } else {
+                    t("This shortcut needs Ctrl or Alt.").to_string()
+                });
+            }
+        }
+        match self.inner.hotkeys.get() {
+            Some(install) => install(&next.hot_key, &next.selection_hot_key),
+            None => Ok(()),
+        }
+    }
+
+    /// Connect the thread that owns the global shortcuts.
+    ///
+    /// `requests` receives every change made in the dialog, together with the
+    /// channel for the answer.
+    pub fn connect_hotkeys(
+        &self,
+        requests: std::sync::mpsc::Sender<ofm_platform::hotkeys::HotkeyChange>,
+    ) {
+        let installer: HotkeyInstaller = Box::new(move |clipboard, selection| {
+            let (reply, answer) = std::sync::mpsc::channel();
+            let sent = requests.send(ofm_platform::hotkeys::HotkeyChange {
+                clipboard: clipboard.clone(),
+                selection: selection.clone(),
+                reply: Some(reply),
+            });
+            let failed = || t("Global shortcuts could not be started.").to_string();
+            sent.map_err(|_| failed())?;
+            answer.recv_timeout(HOTKEY_ANSWER).map_err(|_| failed())?
+        });
+        let _ = self.inner.hotkeys.set(installer);
     }
 
     /// Apply a partial settings object coming from the frontend.
@@ -1297,7 +1500,11 @@ impl AppController {
     /// per-provider memory, the stored keys — survive a partial save. Unknown or
     /// invalid values keep their previous value: a stale UI cannot corrupt the
     /// configuration.
-    pub fn save_settings_json(&self, value: &Value) {
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::save_settings`].
+    pub fn save_settings_json(&self, value: &Value) -> Result<(), String> {
         let current = self.settings().clone();
         let mut merged = serde_json::to_value(&current).unwrap_or_else(|_| json!({}));
         if let (Some(target), Some(incoming)) = (merged.as_object_mut(), value.as_object()) {
@@ -1305,34 +1512,14 @@ impl AppController {
                 target.insert(key.clone(), incoming_value.clone());
             }
         }
-        let mut updated = match serde_json::from_value::<AppSettings>(merged) {
+        let updated = match serde_json::from_value::<AppSettings>(merged) {
             Ok(settings) => settings,
             Err(error) => {
                 warn!("ignoring a malformed settings payload: {error}");
-                return;
+                return Ok(());
             }
         };
-        // A payload that carries an unusable shortcut - no key, or no Ctrl/Alt -
-        // must not replace the working one: the hotkey loop unregisters the old
-        // combination before it tries the new one, so an empty value leaves the
-        // application with no shortcuts at all until it is restarted.
-        if !updated.hot_key.is_valid() {
-            warn!(
-                "ignoring the unregistrable clipboard shortcut {:?}; keeping {}",
-                updated.hot_key,
-                current.hot_key.display()
-            );
-            updated.hot_key = current.hot_key.clone();
-        }
-        if !updated.selection_hot_key.is_valid() {
-            warn!(
-                "ignoring the unregistrable selection shortcut {:?}; keeping {}",
-                updated.selection_hot_key,
-                current.selection_hot_key.display()
-            );
-            updated.selection_hot_key = current.selection_hot_key.clone();
-        }
-        self.save_settings(updated);
+        self.save_settings(updated)
     }
 
     /// Switch the interface language.
@@ -1347,7 +1534,7 @@ impl AppController {
                 return;
             }
             settings.interface_language = language;
-            settings.save();
+            self.persist(&settings);
         }
         ofm_i18n::set_language(language);
         {
@@ -1480,12 +1667,18 @@ impl AppController {
                     return;
                 }
             };
+            if cancel.load(Ordering::SeqCst) {
+                let _ = std::fs::remove_dir_all(&staging);
+                return;
+            }
             let source = explicit_source
                 .or_else(|| document.detect_language(ui_language).copied())
                 .unwrap_or(LanguageTable::AUTO);
 
             file_update(&inner, generation, |job| {
-                job.state = FileJobState::Translating.value().to_string();
+                if !cancel.load(Ordering::SeqCst) {
+                    job.state = FileJobState::Translating.value().to_string();
+                }
                 job.detected_source =
                     (!source_explicit && source.code != "auto").then(|| source.code.to_owned());
             });
@@ -1499,13 +1692,15 @@ impl AppController {
 
             let handle = tokio::runtime::Handle::current();
             let translator = Arc::clone(&inner.translator);
-            let config = config.clone();
-            let cancel_for_closure = Arc::clone(&cancel);
-            let counters = Arc::new(Mutex::new((0usize, false)));
+            let progress = Arc::new(Mutex::new(FileProgress::default()));
 
+            let translation_progress = Arc::clone(&progress);
             let mut translate = |paragraph: &str| -> Result<String, String> {
-                if cancel_for_closure.load(Ordering::SeqCst) {
-                    return Err("cancelled".to_string());
+                let mut done = translation_progress
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                if cancel.load(Ordering::SeqCst) || done.error.is_some() {
+                    return done.keep_source(paragraph);
                 }
                 let request = ofm_net::TranslateRequest {
                     text: paragraph,
@@ -1516,40 +1711,67 @@ impl AppController {
                     tone,
                     config: &config,
                     fallback: fallback.as_ref(),
-                    cancel: Some(Arc::clone(&cancel_for_closure)),
+                    cancel: Some(Arc::clone(&cancel)),
                     on_progress: None,
                     on_partial: None,
                 };
-                let outcome = handle.block_on(translator.translate(request));
-                match outcome {
+                match handle.block_on(translator.translate(request)) {
                     Ok(output) => {
-                        let mut counters = counters.lock().unwrap_or_else(|p| p.into_inner());
-                        counters.0 += output.warnings;
-                        counters.1 |= output.used_fallback;
+                        done.translated = true;
+                        done.warnings += output.warnings;
+                        done.used_fallback |= output.used_fallback;
+                        done.error = output.interrupted_by.map(|error| error.message());
                         Ok(output.text)
                     }
-                    Err(error) => Err(error.message()),
+                    // The server works, the model just cannot do this paragraph.
+                    Err(error) if error.kind == ofm_net::ErrorKind::Empty => {
+                        done.warnings += 1;
+                        done.rejection.get_or_insert_with(|| error.message());
+                        Ok(paragraph.to_string())
+                    }
+                    Err(error) if error.kind == ofm_net::ErrorKind::Cancelled => {
+                        done.keep_source(paragraph)
+                    }
+                    Err(error) => {
+                        done.error = Some(error.message());
+                        done.keep_source(paragraph)
+                    }
                 }
             };
 
             let progress_inner = Arc::clone(&inner);
+            let progress_cancel = Arc::clone(&cancel);
+            let progress_state = Arc::clone(&progress);
             let on_progress = move |completed: usize, total: usize| {
-                file_progress(&progress_inner, generation, completed, total);
+                let stopped = progress_cancel.load(Ordering::SeqCst)
+                    || progress_state
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .error
+                        .is_some();
+                if !stopped {
+                    file_progress(&progress_inner, generation, completed, total);
+                }
             };
 
+            // The closure watches the cancel flag: a stopped job still writes
+            // the paragraphs it has finished.
             let result = DocumentTranslator::write(
                 &document,
                 &out_path,
                 &mut translate,
                 Some(&on_progress),
-                Some(cancel.as_ref()),
+                None,
             );
+            let mut done = std::mem::take(&mut *progress.lock().unwrap_or_else(|p| p.into_inner()));
+            let stopped = cancel.load(Ordering::SeqCst);
+            if !done.translated && done.error.is_none() {
+                done.error = done.rejection.take();
+            }
 
             match result {
-                Ok(written) => {
-                    let (warnings, used_fallback) =
-                        *counters.lock().unwrap_or_else(|p| p.into_inner());
-                    let label = if used_fallback {
+                Ok(written) if done.translated => {
+                    let label = if done.used_fallback {
                         fallback_label(&inner)
                     } else {
                         String::new()
@@ -1559,19 +1781,21 @@ impl AppController {
                     if inner.file_generation.load(Ordering::SeqCst) == generation {
                         *inner.file_staging.lock().unwrap_or_else(|p| p.into_inner()) =
                             Some(staging.clone());
-                        file_done(&inner, generation, &written, warnings, used_fallback, label);
+                        file_finished(&inner, generation, &written, done, stopped, label);
                     } else {
                         let _ = std::fs::remove_dir_all(&staging);
                     }
                 }
-                Err(error) => {
+                outcome => {
                     let _ = std::fs::remove_dir_all(&staging);
-                    if error.kind == ofm_docs::DocumentErrorKind::Cancelled
-                        || cancel.load(Ordering::SeqCst)
-                    {
+                    if stopped {
                         file_cancelled(&inner, generation);
                     } else {
-                        file_failed(&inner, generation, error.message());
+                        let message = done
+                            .error
+                            .or_else(|| outcome.err().map(|error| error.message()))
+                            .unwrap_or_else(|| t("The file could not be translated.").to_string());
+                        file_failed(&inner, generation, message);
                     }
                 }
             }
@@ -1589,21 +1813,19 @@ impl AppController {
         {
             flag.store(true, Ordering::SeqCst);
         }
-        self.inner.file_generation.fetch_add(1, Ordering::SeqCst);
+        // The generation stays: the worker still delivers the paragraphs it has
+        // finished as an incomplete document.
         {
             let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
             if let Some(job) = state.file_job.as_mut() {
-                if job.state == FileJobState::Cancelled.value() {
+                if !matches!(job.state.as_str(), "reading" | "translating" | "writing") {
                     return;
                 }
                 job.state = FileJobState::Cancelled.value().to_string();
+                self.emit(AppEvent::FileJob {
+                    value: Some(Box::new(job.clone())),
+                });
             }
-        }
-        let job = self.state_guard().file_job.clone();
-        if let Some(job) = job {
-            self.emit(AppEvent::FileJob {
-                value: Some(Box::new(job)),
-            });
         }
     }
 
@@ -1764,24 +1986,22 @@ impl AppController {
             // draft does not look frozen. One event per change is enough.
             let partial_inner = Arc::clone(&inner);
             let partial: ofm_net::PartialFn = Arc::new(move |chunk: &str| {
-                let snapshot = {
-                    let mut state = partial_inner
-                        .state
-                        .write()
-                        .unwrap_or_else(|p| p.into_inner());
-                    // A cancelled or superseded rewrite must not repaint the pane.
-                    if partial_inner.write_generation.load(Ordering::SeqCst) != generation
-                        || state.write.output == chunk
-                    {
-                        return;
-                    }
-                    state.write.output = chunk.to_string();
-                    state.write.clone()
-                };
+                // Sent under the lock that `cancel_write` takes: once it returns,
+                // no chunk of the cancelled run can follow.
+                let mut state = partial_inner
+                    .state
+                    .write()
+                    .unwrap_or_else(|p| p.into_inner());
+                if partial_inner.write_generation.load(Ordering::SeqCst) != generation
+                    || state.write.output == chunk
+                {
+                    return;
+                }
+                state.write.output = chunk.to_string();
                 send(
                     &partial_inner,
                     AppEvent::Write {
-                        value: Box::new(snapshot),
+                        value: Box::new(state.write.clone()),
                     },
                 );
             });
@@ -1795,10 +2015,10 @@ impl AppController {
                 Some(partial),
             );
             let outcome = request.await;
+            let mut state = inner.state.write().unwrap_or_else(|p| p.into_inner());
             if inner.write_generation.load(Ordering::SeqCst) != generation {
                 return;
             }
-            let mut state = inner.state.write().unwrap_or_else(|p| p.into_inner());
             match outcome {
                 Ok(output) => {
                     state.write = WriteState {
@@ -1830,12 +2050,10 @@ impl AppController {
                     state.write.error = Some(error.message());
                 }
             }
-            let snapshot = state.write.clone();
-            drop(state);
             send(
                 &inner,
                 AppEvent::Write {
-                    value: Box::new(snapshot),
+                    value: Box::new(state.write.clone()),
                 },
             );
         });
@@ -1852,9 +2070,9 @@ impl AppController {
         {
             flag.store(true, Ordering::SeqCst);
         }
-        self.inner.write_generation.fetch_add(1, Ordering::SeqCst);
         {
             let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
+            self.inner.write_generation.fetch_add(1, Ordering::SeqCst);
             if !state.write.in_progress {
                 return;
             }
@@ -1883,6 +2101,8 @@ impl AppController {
     // ------------------------------------------------------------- history
 
     /// Search the history (case-insensitive over both texts).
+    ///
+    /// An empty query returns everything, newest first.
     pub fn history_search(&self, query: &str) -> Vec<HistoryEntry> {
         if query.trim().is_empty() {
             self.inner.history.entries()
@@ -1906,7 +2126,7 @@ impl AppController {
     /// Restore an entry into the Translate tab.
     pub fn load_history_entry(&self, id: &str) {
         // The in-flight translation would land on top of the restored entry.
-        self.cancel();
+        self.stop_translation(false);
         self.inner.debounce.fetch_add(1, Ordering::SeqCst);
         let Some(entry) = self
             .inner
@@ -1930,6 +2150,7 @@ impl AppController {
             state.tokens_per_second = None;
             state.error_message = None;
             state.warning_count = 0;
+            state.incomplete = false;
             state.tab = "translate".to_string();
             state.detected_language = if entry.source_code == "auto" {
                 let ui = self.settings().interface_language;
@@ -1972,14 +2193,9 @@ impl AppController {
     }
 
     fn refresh_history(&self) {
-        let (entries, error) = {
-            let entries = self.inner.history.entries();
-            let error = self.inner.history.has_storage_error();
-            (entries, error)
-        };
+        let error = self.inner.history.has_storage_error();
         {
             let mut state = self.inner.state.write().unwrap_or_else(|p| p.into_inner());
-            state.history = entries;
             state.history_error = error;
         }
         self.emit(AppEvent::History);
@@ -1991,19 +2207,29 @@ impl AppController {
         self.inner.secrets.read(&provider.key_account())
     }
 
-    /// Store (or clear) the key of `provider` in the OS secret store.
+    /// Store the key of `provider` in the OS secret store, unless it is blank.
     fn store_key(&self, provider: Provider, key: &str) {
-        if key.trim().is_empty() {
+        if !key.trim().is_empty() {
+            self.inner.secrets.write(&provider.key_account(), key);
+        }
+    }
+
+    /// Store a key, or delete the stored one when the user `cleared` the field.
+    ///
+    /// A field that was blank all along proves nothing: the store may have been
+    /// locked when the key was read, and the key must survive that.
+    fn replace_key(&self, provider: Provider, key: &str, cleared: bool) {
+        if key.trim().is_empty() && cleared {
             self.inner.secrets.delete(&provider.key_account());
         } else {
-            self.inner.secrets.write(&provider.key_account(), key);
+            self.store_key(provider, key);
         }
     }
 
     /// Store the API key of the configured provider.
     pub fn set_provider_api_key(&self, key: &str) {
         let provider = self.settings().provider;
-        self.store_key(provider, key);
+        self.replace_key(provider, key, true);
         let snapshot = {
             let mut settings = self
                 .inner
@@ -2279,22 +2505,20 @@ fn create_staging_folder(generation: u64) -> std::io::Result<PathBuf> {
 }
 
 fn file_update(inner: &Arc<Inner>, generation: u64, mutate: impl FnOnce(&mut FileJob)) {
+    // Sent under the lock, so the events arrive in the order of the changes.
+    let mut state = inner.state.write().unwrap_or_else(|p| p.into_inner());
     if inner.file_generation.load(Ordering::SeqCst) != generation {
         return;
     }
-    let job = {
-        let mut state = inner.state.write().unwrap_or_else(|p| p.into_inner());
-        let Some(job) = state.file_job.as_mut() else {
-            return;
-        };
-        mutate(job);
-        job.refresh_percent();
-        job.clone()
+    let Some(job) = state.file_job.as_mut() else {
+        return;
     };
+    mutate(job);
+    job.refresh_percent();
     send(
         inner,
         AppEvent::FileJob {
-            value: Some(Box::new(job)),
+            value: Some(Box::new(job.clone())),
         },
     );
 }
@@ -2309,26 +2533,75 @@ fn file_progress(inner: &Arc<Inner>, generation: u64, completed: usize, total: u
     });
 }
 
-fn file_done(
+/// What the paragraphs of one document have come to.
+#[derive(Default)]
+struct FileProgress {
+    /// At least one paragraph was translated.
+    translated: bool,
+    warnings: usize,
+    used_fallback: bool,
+    /// Why the job cannot go on.
+    error: Option<String>,
+    /// Why the model could not translate a paragraph, though the server works.
+    rejection: Option<String>,
+}
+
+impl FileProgress {
+    /// After a stop or a failure the rest of the document stays as it is.
+    ///
+    /// An error ends the job at once when there is nothing worth writing.
+    fn keep_source(&mut self, paragraph: &str) -> Result<String, String> {
+        if !self.translated {
+            return Err(self.error.clone().unwrap_or_default());
+        }
+        self.warnings += 1;
+        Ok(paragraph.to_string())
+    }
+}
+
+/// Publish a written document: complete, or marked as cut short.
+fn file_finished(
     inner: &Arc<Inner>,
     generation: u64,
     output: &Path,
-    warnings: usize,
-    used_fallback: bool,
+    done: FileProgress,
+    stopped: bool,
     fallback_label: String,
 ) {
+    let incomplete = stopped || done.error.is_some();
     file_update(inner, generation, |job| {
-        job.state = FileJobState::Done.value().to_string();
-        job.completed = job.total;
-        job.percent = 100;
+        let state = if stopped {
+            FileJobState::Cancelled
+        } else if done.error.is_some() {
+            FileJobState::Failed
+        } else {
+            job.completed = job.total;
+            FileJobState::Done
+        };
+        job.state = state.value().to_string();
+        job.message = if stopped { None } else { done.error };
+        job.incomplete = incomplete;
         job.output = Some(output.to_string_lossy().into_owned());
-        job.result_name = output
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        job.warnings = warnings;
-        job.fallback = used_fallback;
+        job.result_name = Some(result_name(output, incomplete));
+        job.warnings = done.warnings;
+        job.fallback = done.used_fallback;
         job.fallback_label = fallback_label;
     });
+}
+
+/// Suggested file name; `report_uk_incomplete.docx` for a document cut short.
+fn result_name(output: &Path, incomplete: bool) -> String {
+    let part = |value: Option<&std::ffi::OsStr>| {
+        value
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    if !incomplete {
+        return part(output.file_name());
+    }
+    let stem = part(output.file_stem());
+    let extension = part(output.extension());
+    format!("{stem}_incomplete.{extension}")
 }
 
 fn file_failed(inner: &Arc<Inner>, generation: u64, message: String) {
@@ -2343,7 +2616,6 @@ fn file_cancelled(inner: &Arc<Inner>, generation: u64) {
         job.state = FileJobState::Cancelled.value().to_string();
         job.completed = 0;
         job.total = 0;
-        job.percent = 0;
     });
 }
 
@@ -2425,6 +2697,11 @@ fn translate_now(inner: &Arc<Inner>, force: bool) {
         }
         generation = inner.generation.fetch_add(1, Ordering::SeqCst) + 1;
         *current_job = Some(Arc::clone(&cancel));
+        inner
+            .streamed
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
     }
     let error = config
         .model
@@ -2442,6 +2719,7 @@ fn translate_now(inner: &Arc<Inner>, force: bool) {
         state.tokens_per_second = None;
         state.last_duration_ms = None;
         state.using_fallback = false;
+        state.incomplete = false;
     }
     if let Some(value) = error {
         send(inner, AppEvent::TranslationFailed { value });
@@ -2518,6 +2796,10 @@ fn translate_now(inner: &Arc<Inner>, force: bool) {
             if partial_worker.generation.load(Ordering::SeqCst) != generation {
                 return;
             }
+            *partial_worker
+                .streamed
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = chunk.to_string();
             {
                 let mut last = last_partial.lock().unwrap_or_else(|p| p.into_inner());
                 if !chunk.is_empty() && last.elapsed() < PARTIAL_INTERVAL {
@@ -2568,6 +2850,16 @@ fn translate_now(inner: &Arc<Inner>, force: bool) {
         if worker.generation.load(Ordering::SeqCst) != generation {
             return;
         }
+
+        let streamed =
+            std::mem::take(&mut *worker.streamed.lock().unwrap_or_else(|p| p.into_inner()));
+        let outcome = match outcome {
+            Ok(mut output) => match output.interrupted_by.take() {
+                Some(error) => Err((error, output.text, output.used_fallback)),
+                None => Ok(output),
+            },
+            Err(error) => Err((error, String::new(), false)),
+        };
 
         match outcome {
             Ok(output) => {
@@ -2636,66 +2928,54 @@ fn translate_now(inner: &Arc<Inner>, force: bool) {
                         duration,
                     );
                     worker.history.add(entry);
-                    let entries = worker.history.entries();
                     let error = worker.history.has_storage_error();
                     {
                         let mut state = worker.state.write().unwrap_or_else(|p| p.into_inner());
-                        state.history = entries;
                         state.history_error = error;
                     }
                     send(&worker, AppEvent::History);
                 }
             }
-            Err(error) => {
-                let cancelled = error.kind == ofm_net::ErrorKind::Cancelled;
+            Err((error, finished, used_fallback)) => {
+                // Only `stop_translation` cancels, and it moves the generation
+                // on, so what arrives here is a failure. The part that is done
+                // stays: the user can read it, copy it or start again.
+                let message = error.message();
                 {
                     let mut state = worker.state.write().unwrap_or_else(|p| p.into_inner());
                     state.is_translating = false;
-                    state.translated_text.clear();
+                    state.translated_text = if streamed.trim().is_empty() {
+                        finished
+                    } else {
+                        streamed
+                    };
+                    state.incomplete = !state.translated_text.trim().is_empty();
+                    state.using_fallback = used_fallback && state.incomplete;
                     state.completed = 0;
                     state.total = 0;
-                    if !cancelled {
-                        state.error_message = Some(error.message());
-                    }
+                    state.error_message = Some(message.clone());
                 }
-                if cancelled {
-                    send(
-                        &worker,
-                        AppEvent::TranslatedText {
-                            value: String::new(),
-                        },
-                    );
-                    send(
-                        &worker,
-                        AppEvent::Progress {
-                            completed: 0,
-                            total: 0,
-                        },
-                    );
-                } else {
-                    let message = error.message();
-                    send(
-                        &worker,
-                        AppEvent::Error {
-                            value: message.clone(),
-                        },
-                    );
-                    send(
-                        &worker,
-                        AppEvent::TranslationFailed {
-                            value: message.clone(),
-                        },
-                    );
-                    if matches!(
-                        error.kind,
-                        ofm_net::ErrorKind::Connection
-                            | ofm_net::ErrorKind::Server
-                            | ofm_net::ErrorKind::RateLimit
-                            | ofm_net::ErrorKind::Unauthorized
-                            | ofm_net::ErrorKind::InvalidUrl
-                    ) {
-                        set_status(&worker, BackendStatus::Failed, message);
-                    }
+                send(
+                    &worker,
+                    AppEvent::Error {
+                        value: message.clone(),
+                    },
+                );
+                send(
+                    &worker,
+                    AppEvent::TranslationFailed {
+                        value: message.clone(),
+                    },
+                );
+                if matches!(
+                    error.kind,
+                    ofm_net::ErrorKind::Connection
+                        | ofm_net::ErrorKind::Server
+                        | ofm_net::ErrorKind::RateLimit
+                        | ofm_net::ErrorKind::Unauthorized
+                        | ofm_net::ErrorKind::InvalidUrl
+                ) {
+                    set_status(&worker, BackendStatus::Failed, message);
                 }
                 send(&worker, AppEvent::Translating { value: false });
             }
@@ -2735,7 +3015,9 @@ pub fn describe(controller: &AppController) -> String {
 /// Convenience for the CLI and tests: a controller that never touches the network.
 pub fn offline_controller(settings: AppSettings) -> AppController {
     let controller = AppController::new();
-    controller.save_settings(settings);
+    if let Err(error) = controller.save_settings(settings) {
+        warn!("could not apply the settings: {error}");
+    }
     info!("offline controller ready");
     warn_if_cloud(&controller);
     controller
@@ -2827,6 +3109,38 @@ pub fn status_line(controller: &AppController) -> String {
     )
 }
 
+/// Stand-ins for the parts of the system a test must not touch.
+#[cfg(test)]
+mod tests_support {
+    use super::*;
+
+    /// A clipboard and a selection that live in memory.
+    #[derive(Clone, Default)]
+    pub struct FakeDesktop {
+        pub clipboard: Arc<Mutex<Option<String>>>,
+        /// Another program holds the clipboard.
+        pub locked: Arc<AtomicBool>,
+    }
+
+    impl Desktop for FakeDesktop {
+        fn clipboard(&self) -> Option<String> {
+            self.clipboard.lock().expect("clipboard").clone()
+        }
+
+        fn copy(&self, text: &str, _html: Option<&str>) -> bool {
+            if self.locked.load(Ordering::SeqCst) {
+                return false;
+            }
+            *self.clipboard.lock().expect("clipboard") = Some(text.to_string());
+            true
+        }
+
+        fn selection(&self) -> Option<String> {
+            self.clipboard()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2857,11 +3171,13 @@ mod tests {
     #[test]
     fn missing_model_reports_an_error() {
         let controller = AppController::new();
-        controller.save_settings({
-            let mut settings = temp_settings();
-            settings.model.clear();
-            settings
-        });
+        controller
+            .save_settings({
+                let mut settings = temp_settings();
+                settings.model.clear();
+                settings
+            })
+            .expect("save the settings");
         controller.set_source_text("Hello");
         controller.translate(true);
         let state = controller.state();
@@ -3032,7 +3348,9 @@ mod settings_tests {
         settings.base_url = Provider::Groq.base_url().to_string();
         settings.model = "llama-3.3-70b-versatile".to_string();
         settings.api_key = "  sk-secret-value  ".to_string();
-        controller.save_settings(settings);
+        controller
+            .save_settings(settings)
+            .expect("save the settings");
 
         let stored = controller.inner.secrets.read(&Provider::Groq.key_account());
         assert_eq!(stored.trim(), "sk-secret-value");
@@ -3052,7 +3370,9 @@ mod settings_tests {
         // Clearing the field removes the secret.
         let mut cleared = controller.settings().clone();
         cleared.api_key = String::new();
-        controller.save_settings(cleared);
+        controller
+            .save_settings(cleared)
+            .expect("save the settings");
         assert!(controller
             .inner
             .secrets
@@ -3070,13 +3390,13 @@ mod settings_tests {
         ollama.provider = Provider::Ollama;
         ollama.base_url = Provider::Ollama.base_url().to_string();
         ollama.model = "hy-mt2:7b".to_string();
-        controller.save_settings(ollama);
+        controller.save_settings(ollama).expect("save the settings");
 
         let mut groq = controller.settings().clone();
         groq.provider = Provider::Groq;
         groq.base_url = Provider::Groq.base_url().to_string();
         groq.model = "llama-3.3-70b-versatile".to_string();
-        controller.save_settings(groq);
+        controller.save_settings(groq).expect("save the settings");
         assert_eq!(controller.settings().model, "llama-3.3-70b-versatile");
 
         // Going back must restore Ollama's own model, not keep Groq's.
@@ -3084,7 +3404,7 @@ mod settings_tests {
         back.provider = Provider::Ollama;
         back.base_url = Provider::Ollama.base_url().to_string();
         back.model = "llama-3.3-70b-versatile".to_string();
-        controller.save_settings(back);
+        controller.save_settings(back).expect("save the settings");
         assert_eq!(
             controller.settings().model,
             "hy-mt2:7b",
@@ -3098,7 +3418,9 @@ mod settings_tests {
         let controller = &fixture.controller;
         let before = controller.settings().clone();
 
-        controller.save_settings_json(&json!({ "temperature": 1.15 }));
+        controller
+            .save_settings_json(&json!({ "temperature": 1.15 }))
+            .expect("save the settings");
 
         let after = controller.settings().clone();
         assert!((after.temperature - 1.15).abs() < 1e-3);
@@ -3119,7 +3441,9 @@ mod settings_tests {
         openrouter.base_url = "http://127.0.0.1:1".to_string();
         openrouter.model = "meta-llama/llama-3.3-70b-instruct:free".to_string();
         openrouter.api_key = "sk-or-v1-openrouter-key".to_string();
-        controller.save_settings(openrouter);
+        controller
+            .save_settings(openrouter)
+            .expect("save the settings");
 
         // Exactly the dialog state after picking a Groq model in the catalogue:
         // the provider is Groq while the key text is still OpenRouter's.
@@ -3128,7 +3452,7 @@ mod settings_tests {
         stale.base_url = "http://127.0.0.1:1".to_string();
         stale.model = "llama-3.3-70b-versatile".to_string();
         stale.api_key = "sk-or-v1-openrouter-key".to_string();
-        controller.save_settings(stale);
+        controller.save_settings(stale).expect("save the settings");
 
         assert!(
             controller
@@ -3169,7 +3493,7 @@ mod settings_tests {
         first.fallback_base_url = "http://127.0.0.1:1".to_string();
         first.fallback_model = "meta-llama/llama-3.3-70b-instruct:free".to_string();
         first.fallback_api_key = "sk-or-fallback-key".to_string();
-        controller.save_settings(first);
+        controller.save_settings(first).expect("save the settings");
 
         // The fallback provider changes while the form still shows the
         // OpenRouter fallback key.
@@ -3178,7 +3502,7 @@ mod settings_tests {
         stale.fallback_base_url = "http://127.0.0.1:1".to_string();
         stale.fallback_model = "llama-3.3-70b-versatile".to_string();
         stale.fallback_api_key = "sk-or-fallback-key".to_string();
-        controller.save_settings(stale);
+        controller.save_settings(stale).expect("save the settings");
 
         assert!(
             controller
@@ -3216,7 +3540,9 @@ mod settings_tests {
         settings.fallback_model = "llama-3.3-70b-versatile".to_string();
         settings.api_key = "gsk-primary-key".to_string();
         settings.fallback_api_key = String::new();
-        controller.save_settings(settings);
+        controller
+            .save_settings(settings)
+            .expect("save the settings");
 
         assert_eq!(
             controller
@@ -3367,7 +3693,9 @@ mod concurrency_tests {
         // Port 1 is closed, so the job fails immediately; the point is that it
         // *starts* instead of being swallowed by the cache.
         settings.base_url = "http://127.0.0.1:1".to_string();
-        controller.save_settings(settings);
+        controller
+            .save_settings(settings)
+            .expect("save the settings");
 
         controller.set_source_text("Hello");
         controller.translate(true);
@@ -3397,7 +3725,9 @@ mod concurrency_tests {
         settings.model = "hy-mt2:7b".to_string();
         settings.auto_translate = false;
         settings.base_url = "http://127.0.0.1:1".to_string();
-        controller.save_settings(settings);
+        controller
+            .save_settings(settings)
+            .expect("save the settings");
         controller.set_source_text("Hello");
 
         let (done_sender, done) = std::sync::mpsc::channel();
@@ -3457,8 +3787,11 @@ mod login_item_tests {
             let login_home = directory.join("home");
             std::fs::create_dir_all(&profile).expect("create the profile");
             std::fs::create_dir_all(&login_home).expect("create the login home");
-            let controller =
-                AppController::build(Some(profile), StartupLocation::with_root(login_home));
+            let controller = AppController::build(
+                Some(profile),
+                StartupLocation::with_root(login_home),
+                Box::new(tests_support::FakeDesktop::default()),
+            );
             Self {
                 directory,
                 controller,
@@ -3574,6 +3907,12 @@ mod fake_backend {
     impl FakeBackend {
         /// Start a server that answers every chat request with `translation`.
         pub fn start(translation: &str) -> Self {
+            let translation = translation.to_string();
+            Self::start_with(move |_| Some(translation.clone()))
+        }
+
+        /// Start a server that looks at the request; `None` is a failure.
+        pub fn start_with(answer: impl Fn(&str) -> Option<String> + Send + 'static) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind the fake backend");
             listener
                 .set_nonblocking(true)
@@ -3583,11 +3922,10 @@ mod fake_backend {
             let stop = Arc::new(AtomicBool::new(false));
             let thread_requests = Arc::clone(&requests);
             let thread_stop = Arc::clone(&stop);
-            let translation = translation.to_string();
             let handle = std::thread::spawn(move || {
                 while !thread_stop.load(Ordering::SeqCst) {
                     match listener.accept() {
-                        Ok((stream, _)) => serve(stream, &translation, &thread_requests),
+                        Ok((stream, _)) => serve(stream, &answer, &thread_requests),
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                             std::thread::sleep(Duration::from_millis(5));
                         }
@@ -3646,7 +3984,13 @@ mod fake_backend {
         }
     }
 
-    fn serve(mut stream: TcpStream, translation: &str, requests: &Mutex<Vec<String>>) {
+    fn serve(
+        mut stream: TcpStream,
+        answer: &impl Fn(&str) -> Option<String>,
+        requests: &Mutex<Vec<String>>,
+    ) {
+        // macOS hands the listener's non-blocking mode on to the connection.
+        let _ = stream.set_nonblocking(false);
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         let Ok(clone) = stream.try_clone() else {
             return;
@@ -3678,7 +4022,13 @@ mod fake_backend {
             .unwrap_or_else(|poison| poison.into_inner())
             .push(String::from_utf8_lossy(&body).into_owned());
 
-        let frames = sse_frames(translation);
+        let Some(translation) = answer(&String::from_utf8_lossy(&body)) else {
+            let _ = stream.write_all(
+                b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            return;
+        };
+        let frames = sse_frames(&translation);
         let total: usize = frames.iter().map(Vec::len).sum();
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n"
@@ -3687,7 +4037,8 @@ mod fake_backend {
             return;
         }
         for (index, frame) in frames.iter().enumerate() {
-            if index > 0 {
+            // An unusable short answer is asked for many times over.
+            if index > 0 && translation.len() > 3 {
                 std::thread::sleep(CHUNK_GAP);
             }
             if stream.write_all(frame).is_err() {
@@ -3757,7 +4108,9 @@ mod file_tests {
             settings.model = model.to_string();
             settings.auto_translate = false;
             settings.keep_history = true;
-            self.controller.save_settings(settings);
+            self.controller
+                .save_settings(settings)
+                .expect("save the settings");
         }
     }
 
@@ -3795,7 +4148,10 @@ mod file_tests {
         settings.model = "test-model".to_string();
         settings.auto_translate = true;
         settings.debounce = 2.0;
-        fixture.controller.save_settings(settings);
+        fixture
+            .controller
+            .save_settings(settings)
+            .expect("save the settings");
         let controller = &fixture.controller;
 
         controller.set_source_text("Hello world.");
@@ -3932,16 +4288,16 @@ mod file_tests {
 
         // History is written after the result and carries the final text only.
         let deadline = Instant::now() + Duration::from_secs(5);
-        while controller.state().history.is_empty() && Instant::now() <= deadline {
+        while controller.history_search("").is_empty() && Instant::now() <= deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
-        let state = controller.state();
-        assert_eq!(state.translated_text, final_text);
+        assert_eq!(controller.state().translated_text, final_text);
+        let history = controller.history_search("");
         assert!(
-            !state.history.is_empty(),
+            !history.is_empty(),
             "the finished job must be written to history"
         );
-        assert_eq!(state.history[0].translated_text, final_text);
+        assert_eq!(history[0].translated_text, final_text);
     }
 
     /// Saving twice copies the staged working copy, never the previous save.
@@ -4229,5 +4585,444 @@ mod file_tests {
         );
         fixture.controller.cancel_file_translation();
         fixture.controller.clear_file_job();
+    }
+}
+
+/// Regressions found by the December 2026 audit.
+#[cfg(test)]
+mod audit_tests {
+    use super::fake_backend::FakeBackend;
+    use super::*;
+
+    struct Fixture {
+        directory: PathBuf,
+        desktop: tests_support::FakeDesktop,
+        controller: AppController,
+    }
+
+    impl Fixture {
+        fn new(tag: &str) -> Self {
+            static COUNTER: AtomicU64 = AtomicU64::new(0);
+            let directory = std::env::temp_dir().join(format!(
+                "ofm-audit-{tag}-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&directory).expect("create the profile");
+            Self::open(directory)
+        }
+
+        fn open(directory: PathBuf) -> Self {
+            let desktop = tests_support::FakeDesktop::default();
+            let controller = AppController::build(
+                Some(directory.clone()),
+                StartupLocation::with_root(&directory),
+                Box::new(desktop.clone()),
+            );
+            ofm_i18n::set_language(AppLanguage::En);
+            Self {
+                directory,
+                desktop,
+                controller,
+            }
+        }
+
+        fn configure(&self, base_url: &str, change: impl FnOnce(&mut AppSettings)) {
+            let mut settings = self.controller.settings().clone();
+            settings.provider = Provider::Custom;
+            settings.base_url = base_url.to_string();
+            settings.model = "test-model".to_string();
+            settings.auto_translate = false;
+            settings.translate_in_one_request = false;
+            settings.last_target_code = "en".to_string();
+            change(&mut settings);
+            self.controller.save_settings(settings).expect("settings");
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+
+    #[track_caller]
+    fn wait(what: &str, condition: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !condition() {
+            assert!(Instant::now() < deadline, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    const NOWHERE: &str = "http://127.0.0.1:1";
+    const TWO_PARAGRAPHS: &str = "Erster Absatz.\n\nZweiter Absatz.";
+
+    /// Answers the first paragraph; `second` decides about the other one.
+    fn first_paragraph_only(second: impl Fn() -> Option<String> + Send + 'static) -> FakeBackend {
+        FakeBackend::start_with(move |body| {
+            if body.contains("Erster") {
+                Some("First paragraph.".to_string())
+            } else {
+                second()
+            }
+        })
+    }
+
+    #[test]
+    fn a_failed_copy_is_reported() {
+        let fixture = Fixture::new("copy");
+        let controller = &fixture.controller;
+        controller.set_source_text("Hello");
+        let mut events = controller.subscribe();
+        fixture.desktop.locked.store(true, Ordering::SeqCst);
+
+        let error = controller
+            .copy_source()
+            .expect_err("the clipboard is taken");
+        assert!(error.contains("clipboard"), "{error}");
+        assert!(controller.copy_text("x").is_err());
+        assert!(events.try_recv().is_err(), "nothing may claim success");
+
+        fixture.desktop.locked.store(false, Ordering::SeqCst);
+        controller.copy_source().expect("copied");
+        assert_eq!(controller.clipboard().as_deref(), Some("Hello"));
+        assert!(matches!(
+            events.try_recv(),
+            Ok(AppEvent::CopyFeedback { .. })
+        ));
+    }
+
+    #[test]
+    fn two_failing_providers_never_present_the_source_as_a_translation() {
+        let fixture = Fixture::new("both-fail");
+        fixture.configure(NOWHERE, |settings| {
+            settings.fallback_enabled = true;
+            settings.fallback_provider = Provider::LmStudio;
+            settings.fallback_base_url = "http://127.0.0.1:2".to_string();
+            settings.fallback_model = "backup".to_string();
+        });
+        let controller = &fixture.controller;
+        controller.set_source_text("Guten Morgen.");
+        controller.translate(true);
+        wait("the failure", || !controller.state().is_translating);
+
+        let state = controller.state();
+        assert_eq!(state.translated_text, "");
+        assert!(!state.incomplete);
+        assert!(state.error_message.is_some());
+        assert_eq!(state.backend_status, "failed");
+        assert!(controller.history_search("").is_empty());
+    }
+
+    #[test]
+    fn a_failure_keeps_the_finished_paragraphs() {
+        let backend = first_paragraph_only(|| None);
+        let fixture = Fixture::new("keep-on-error");
+        fixture.configure(backend.base_url(), |_| {});
+        let controller = &fixture.controller;
+        controller.set_source_text(TWO_PARAGRAPHS);
+        controller.translate(true);
+        wait("the failure", || !controller.state().is_translating);
+
+        let state = controller.state();
+        assert_eq!(state.translated_text, "First paragraph.");
+        assert!(state.incomplete);
+        assert!(state.error_message.is_some());
+        assert!(controller.history_search("").is_empty());
+
+        // The next run starts clean.
+        controller.translate(true);
+        assert!(!controller.state().incomplete);
+        controller.cancel();
+    }
+
+    #[test]
+    fn stop_keeps_the_finished_text_and_swap_keeps_the_original() {
+        let backend = first_paragraph_only(|| {
+            std::thread::sleep(Duration::from_millis(500));
+            Some("Second paragraph.".to_string())
+        });
+        let fixture = Fixture::new("stop");
+        fixture.configure(backend.base_url(), |_| {});
+        let controller = &fixture.controller;
+        controller.set_source_language("de");
+        controller.set_source_text(TWO_PARAGRAPHS);
+        controller.translate(true);
+        wait("the first paragraph", || {
+            !controller.translated_text().is_empty()
+        });
+
+        // Swapping now would make half a translation the new source.
+        controller.swap_languages();
+        assert_eq!(controller.source_text(), TWO_PARAGRAPHS);
+        assert_eq!(controller.state().source_language, "en");
+        controller.swap_languages();
+        assert_eq!(controller.source_text(), TWO_PARAGRAPHS);
+        wait("the first paragraph again", || {
+            controller.translated_text() == "First paragraph."
+        });
+
+        controller.cancel();
+        let state = controller.state();
+        assert_eq!(state.translated_text, "First paragraph.");
+        assert!(!state.is_translating);
+        assert!(state.incomplete);
+        assert!(state.error_message.is_none());
+        controller.swap_languages();
+        assert_eq!(controller.source_text(), TWO_PARAGRAPHS);
+        controller.cancel();
+    }
+
+    #[test]
+    fn swapping_a_finished_translation_exchanges_the_texts() {
+        let backend = FakeBackend::start("Good morning.");
+        let fixture = Fixture::new("swap");
+        fixture.configure(backend.base_url(), |_| {});
+        let controller = &fixture.controller;
+        controller.set_source_language("de");
+        controller.set_source_text("Guten Morgen.");
+        controller.translate(true);
+        wait("the translation", || !controller.state().is_translating);
+        controller.swap_languages();
+        assert_eq!(controller.source_text(), "Good morning.");
+        controller.cancel();
+    }
+
+    /// Start `TWO_PARAGRAPHS` as a file and return its controller fixture.
+    fn translate_file(tag: &str, backend: &FakeBackend) -> Fixture {
+        let fixture = Fixture::new(tag);
+        fixture.configure(backend.base_url(), |_| {});
+        let path = fixture.directory.join("report.txt");
+        std::fs::write(&path, TWO_PARAGRAPHS).expect("write the document");
+        fixture.controller.start_file_translation(&path, Some("en"));
+        fixture
+    }
+
+    fn assert_saves_the_finished_part(fixture: &Fixture) {
+        let job = fixture.controller.state().file_job.expect("job");
+        assert!(job.incomplete);
+        assert_eq!(job.result_name.as_deref(), Some("report_en_incomplete.txt"));
+        assert_eq!(job.warnings, 1);
+        let destination = fixture.directory.join("saved.txt");
+        fixture.controller.save_translated_file(&destination);
+        assert_eq!(
+            std::fs::read_to_string(destination).expect("saved"),
+            "First paragraph.\n\nZweiter Absatz."
+        );
+    }
+
+    #[test]
+    fn a_failed_file_keeps_the_finished_paragraphs() {
+        let backend = first_paragraph_only(|| None);
+        let fixture = translate_file("file-error", &backend);
+        let job = || fixture.controller.state().file_job.expect("job");
+        wait("the failure", || job().state == "failed");
+        assert!(job().message.is_some());
+        assert_saves_the_finished_part(&fixture);
+    }
+
+    #[test]
+    fn a_stopped_file_keeps_the_finished_paragraphs() {
+        let backend = first_paragraph_only(|| {
+            std::thread::sleep(Duration::from_millis(500));
+            Some("Second paragraph.".to_string())
+        });
+        let fixture = translate_file("file-stop", &backend);
+        let job = || fixture.controller.state().file_job.expect("job");
+        wait("the first paragraph", || job().completed == 1);
+        fixture.controller.cancel_file_translation();
+        assert_eq!(job().state, "cancelled", "Stop answers at once");
+        wait("the finished part", || job().output.is_some());
+        assert_eq!(job().state, "cancelled");
+        assert!(job().message.is_none());
+        assert_saves_the_finished_part(&fixture);
+    }
+
+    #[test]
+    fn a_file_without_a_translated_paragraph_offers_nothing_to_save() {
+        for answer in [None, Some("???".to_string())] {
+            let backend = FakeBackend::start_with(move |_| answer.clone());
+            let fixture = translate_file("file-nothing", &backend);
+            let job = || fixture.controller.state().file_job.expect("job");
+            wait("the failure", || job().state == "failed");
+            assert!(job().output.is_none() && !job().incomplete);
+            assert!(job().message.is_some());
+        }
+    }
+
+    #[test]
+    fn an_unusable_shortcut_is_refused_and_nothing_is_saved() {
+        let fixture = Fixture::new("hotkeys");
+        let controller = &fixture.controller;
+        controller
+            .save_settings_json(&json!({ "temperature": 0.5 }))
+            .expect("save");
+        let before = controller.settings().clone();
+        let file = fixture.directory.join("settings.json");
+        let on_disk = std::fs::read_to_string(&file).expect("settings");
+
+        // A key that cannot be registered, and a combination without Ctrl/Alt.
+        for combo in [
+            json!({"key": "е", "ctrl": true, "alt": true}),
+            json!({"key": "t", "meta": true}),
+        ] {
+            let error = controller
+                .save_settings_json(&json!({ "hotKey": combo, "temperature": 0.9 }))
+                .expect_err("refused");
+            assert!(!error.is_empty());
+        }
+
+        // The operating system refuses it.
+        let (requests, received) = std::sync::mpsc::channel();
+        controller.connect_hotkeys(requests);
+        let answers = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for answer in [Err("taken".to_string()), Ok(())] {
+                let change: ofm_platform::hotkeys::HotkeyChange =
+                    received.recv().expect("a request");
+                asked.push((change.clipboard.display(), change.selection.display()));
+                change
+                    .reply
+                    .expect("a reply channel")
+                    .send(answer)
+                    .expect("answer");
+            }
+            asked
+        });
+        let choice = json!({
+            "hotKey": {"key": "k", "ctrl": true, "alt": true},
+            "temperature": 0.9,
+        });
+        assert_eq!(
+            controller.save_settings_json(&choice),
+            Err("taken".to_string())
+        );
+        assert_eq!(*controller.settings(), before);
+        assert_eq!(std::fs::read_to_string(&file).expect("settings"), on_disk);
+
+        controller.save_settings_json(&choice).expect("accepted");
+        assert_eq!(controller.settings().hot_key.key, "k");
+        let asked = answers.join().expect("hotkey thread");
+        assert_eq!(asked[1], ("Ctrl+Alt+K".into(), "Ctrl+Alt+D".into()));
+
+        // Other settings do not involve the shortcuts.
+        controller
+            .save_settings_json(&json!({ "temperature": 0.4 }))
+            .expect("saved without asking");
+    }
+
+    #[test]
+    fn a_stored_shortcut_that_does_not_work_blocks_no_other_setting() {
+        let fixture = Fixture::new("old-hotkey");
+        let directory = fixture.directory.clone();
+        std::fs::write(
+            directory.join("settings.json"),
+            json!({"hot_key": {"key": "е", "ctrl": true, "alt": true}}).to_string(),
+        )
+        .expect("seed");
+        let reopened = Fixture::open(directory);
+        reopened
+            .controller
+            .save_settings_json(&json!({ "temperature": 0.4 }))
+            .expect("saved");
+        assert_eq!(reopened.controller.settings().hot_key.key, "е");
+    }
+
+    /// The key could not be read at launch; saving a setting must not delete it.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_key_survives_the_next_save() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = Fixture::new("locked-key");
+        fixture.configure(NOWHERE, |settings| {
+            settings.provider = Provider::Groq;
+            settings.api_key = "gsk-1".to_string();
+        });
+        let secrets = fixture.directory.join("secrets.json");
+        let lock = |mode| {
+            std::fs::set_permissions(&secrets, std::fs::Permissions::from_mode(mode))
+                .expect("permissions")
+        };
+        lock(0o000);
+        let reopened = Fixture::open(fixture.directory.clone());
+        lock(0o600);
+        reopened
+            .controller
+            .save_settings_json(&json!({ "temperature": 0.4 }))
+            .expect("saved");
+        assert_eq!(reopened.controller.provider_api_key(), "gsk-1");
+    }
+
+    #[test]
+    fn every_setting_is_written_to_the_profile_that_was_opened() {
+        let fixture = Fixture::new("profile");
+        let entry = ModelCatalog::entries().last().expect("a catalogue entry");
+        fixture.controller.apply_catalog_entry(entry);
+        fixture.controller.set_interface_language(AppLanguage::De);
+        ofm_i18n::set_language(AppLanguage::En);
+        let stored = AppSettings::load_from(&fixture.directory.join("settings.json"));
+        assert_eq!(stored.model, entry.model_id);
+        assert_eq!(stored.interface_language, AppLanguage::De);
+    }
+
+    #[test]
+    fn the_state_snapshot_does_not_carry_the_history() {
+        let fixture = Fixture::new("snapshot");
+        fixture
+            .controller
+            .inner
+            .history
+            .add(HistoryEntry::simple("Hello", "Привіт", "uk"));
+        let state = serde_json::to_string(&fixture.controller.state()).expect("json");
+        assert!(!state.contains("Привіт") && !state.contains("\"history\""));
+        assert_eq!(fixture.controller.history_search("").len(), 1);
+    }
+
+    #[test]
+    fn the_shortcut_answers_even_for_the_same_text() {
+        let fixture = Fixture::new("same-text");
+        fixture.configure(NOWHERE, |_| {});
+        let controller = &fixture.controller;
+        controller.set_source_text("Hello");
+        *fixture.desktop.clipboard.lock().expect("clipboard") = Some("Hello".to_string());
+        let mut events = controller.subscribe();
+        controller.translate_clipboard();
+        let mut sources = 0;
+        while let Ok(event) = events.try_recv() {
+            sources += usize::from(matches!(event, AppEvent::SourceText { .. }));
+        }
+        assert_eq!(sources, 1);
+        controller.cancel();
+    }
+
+    #[test]
+    fn no_chunk_of_a_cancelled_rewrite_follows_the_cancel() {
+        let backend = FakeBackend::start("A better draft of the text.");
+        let fixture = Fixture::new("write-cancel");
+        fixture.configure(backend.base_url(), |_| {});
+        let controller = &fixture.controller;
+        for round in 0..6 {
+            let mut events = controller.subscribe();
+            controller.write_text("My draft of the text.", "en");
+            match events.try_recv() {
+                Ok(AppEvent::Write { value }) => {
+                    assert!(value.in_progress && value.output.is_empty());
+                }
+                other => panic!("the run must announce itself first: {other:?}"),
+            }
+            // Around the moment the answer arrives.
+            std::thread::sleep(Duration::from_millis(60 * round));
+            controller.cancel_write();
+            while events.try_recv().is_ok() {}
+            std::thread::sleep(Duration::from_millis(80));
+            while let Ok(event) = events.try_recv() {
+                assert!(
+                    !matches!(event, AppEvent::Write { .. }),
+                    "a late chunk in round {round}: {event:?}"
+                );
+            }
+        }
     }
 }

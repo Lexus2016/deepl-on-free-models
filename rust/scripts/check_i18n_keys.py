@@ -7,11 +7,16 @@ extracts every literal key from the source and verifies it against the generated
 catalogue, in all eight translated languages, and also reports keys that the
 catalogue carries but nothing uses (dead weight, or a sign of a typo).
 
+The frontend is checked as well: every `data-i18n*` attribute, every `tr("…")`
+literal and every entry of `ui/strings.js` needs a translation.
+
 Exit code 1 when a key is missing, so CI can gate on it.
 """
 
 from __future__ import annotations
 
+import html
+import json
 import re
 import sys
 from pathlib import Path
@@ -19,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CATALOGUE = ROOT / "crates" / "i18n" / "src" / "catalog.rs"
 CRATES = ROOT / "crates"
+UI = ROOT / "ui"
 
 LANGUAGES = ("UKRAINIAN", "RUSSIAN", "GERMAN", "FRENCH", "SPANISH", "POLISH", "PORTUGUESE", "ITALIAN")
 
@@ -30,7 +36,8 @@ def table(name: str) -> dict[str, str]:
     )
     if not match:
         raise SystemExit(f"catalogue table {name} not found")
-    return dict(re.findall(r'\("((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\)', match.group(1)))
+    pairs = re.findall(r'\("((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\)', match.group(1))
+    return {escape(key): value for key, value in pairs}
 
 
 def escape(value: str) -> str:
@@ -60,6 +67,27 @@ def used_keys() -> dict[str, list[str]]:
     return sites
 
 
+def frontend_keys() -> dict[str, list[str]]:
+    """Every key the web interface translates, with the files that use it."""
+    literal = r'"(?:[^"\\]|\\.)*"'
+    sites: dict[str, list[str]] = {}
+
+    page = (UI / "index.html").read_text(encoding="utf-8")
+    for key in re.findall(r'data-i18n(?:-[a-z]+)?="([^"]+)"', page):
+        sites.setdefault(html.unescape(key), []).append("ui/index.html")
+
+    script = (UI / "app.js").read_text(encoding="utf-8")
+    # `tr("key"` and `tr(condition ? "key" : "key"`.
+    for call in re.findall(rf"\btr\(\s*({literal}|[^\"()]*\?\s*{literal}\s*:\s*{literal})", script):
+        for key in re.findall(literal, call):
+            sites.setdefault(json.loads(key), []).append("ui/app.js")
+
+    table = (UI / "strings.js").read_text(encoding="utf-8")
+    for key in re.findall(rf"(?m)^      ({literal}):", table):
+        sites.setdefault(json.loads(key), []).append("ui/strings.js")
+    return sites
+
+
 def main() -> int:
     sites = used_keys()
     if not sites:
@@ -69,6 +97,9 @@ def main() -> int:
     problems: list[str] = []
     primary = table("UKRAINIAN")
     extra = table("EXTRA_UKRAINIAN") if "EXTRA_UKRAINIAN" in CATALOGUE.read_text() else {}
+
+    for key, files in frontend_keys().items():
+        sites.setdefault(key, []).extend(files)
 
     missing = sorted(key for key in sites if key not in primary and key not in extra)
     for key in missing:

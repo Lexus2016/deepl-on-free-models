@@ -22,10 +22,11 @@
 //! observable without a Qt/macOS shell, and the map keeps `base_url.<provider>`
 //! / `model.<provider>` memory across provider switches in one session.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use ofm_i18n::AppLanguage;
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,8 @@ const MEMORY_PREFIXES: &[&str] = &["base_url", "model", "fallback_base_url", "fa
 const APP_DIR: &str = "DeepL-oFM";
 /// File name inside the application directory.
 const FILE_NAME: &str = "settings.json";
+/// Where a settings file that could not be read is kept before it is replaced.
+const BACKUP_NAME: &str = "settings.json.bak";
 
 /// JSON backed settings, independent of Qt and safe to use without a UI.
 ///
@@ -183,13 +186,18 @@ impl AppSettings {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Self::default(),
             Err(error) => {
                 log::warn!("cannot read settings {}: {error}", path.display());
+                unread_files().insert(path.to_path_buf());
                 return Self::default();
             }
         };
         match serde_json::from_str::<Value>(&raw) {
-            Ok(document) => Self::from_json(&document),
+            Ok(document) => {
+                unread_files().remove(path);
+                Self::from_json(&document)
+            }
             Err(error) => {
                 log::warn!("settings {} is not valid JSON: {error}", path.display());
+                unread_files().insert(path.to_path_buf());
                 Self::default()
             }
         }
@@ -212,6 +220,20 @@ impl AppSettings {
         };
         let mut payload = text;
         payload.push('\n');
+        // The defaults loaded in place of a file that could not be read must
+        // not destroy it: keep the user's file next to the new one.
+        if unread_files().contains(path) {
+            let backup = path.with_file_name(BACKUP_NAME);
+            match fs::copy(path, &backup) {
+                Ok(_) => log::warn!("kept the unreadable settings as {}", backup.display()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    log::warn!("not replacing unreadable settings: {error}");
+                    return;
+                }
+            }
+            unread_files().remove(path);
+        }
         if let Err(error) = write_atomic(path, &payload) {
             log::warn!("cannot save settings to {}: {error}", path.display());
         }
@@ -564,8 +586,9 @@ impl AppSettings {
         settings.translate_in_one_request = bool_value(flat.get("translate_in_one_request"), true);
         settings.debounce = float_value(flat.get("debounce"), 0.45);
         settings.hot_key = combo_value(flat.get("hot_key"), &KeyCombo::standard());
+        // An existing profile without the key was used with the old default.
         settings.selection_hot_key =
-            combo_value(flat.get("selection_hot_key"), &KeyCombo::selection());
+            combo_value(flat.get("selection_hot_key"), &KeyCombo::legacy_selection());
         settings.show_in_menu_bar = bool_value(flat.get("show_in_menu_bar"), true);
         settings.show_in_dock = bool_value(flat.get("show_in_dock"), true);
         settings.speech_voice_id = string_value(flat.get("speech_voice_id"), "");
@@ -673,6 +696,12 @@ fn number_f32(value: f32) -> Value {
 /// Serialise an `f64`, emitting JSON `null` for non-finite values.
 fn number_f64(value: f64) -> Value {
     serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number)
+}
+
+/// Settings files that exist but could not be loaded in this process.
+fn unread_files() -> std::sync::MutexGuard<'static, BTreeSet<PathBuf>> {
+    static UNREAD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    UNREAD.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
 /// Write `text` to `path` through a temporary file in the same directory.
@@ -816,12 +845,15 @@ fn u32_value(value: Option<&Value>, default: u32) -> u32 {
     }
 }
 
-/// A validated hot key, or a clone of `default` when the value is unusable.
+/// The stored hot key, or a clone of `default` when there is none.
+///
+/// A combo whose key cannot be registered is kept, not replaced: the shell
+/// reports it in the Hot keys tab and only the user changes the choice.
 fn combo_value(value: Option<&Value>, default: &KeyCombo) -> KeyCombo {
     match value {
         Some(value @ Value::Object(_)) => {
             let combo = KeyCombo::from_json(value);
-            if combo.is_valid() {
+            if !combo.key.is_empty() && combo.has_ctrl_or_alt() {
                 combo
             } else {
                 default.clone()
@@ -994,6 +1026,31 @@ mod tests {
             Some(0.3),
             "the repaired file must contain the new temperature"
         );
+        assert_eq!(
+            fs::read_to_string(path.with_file_name(BACKUP_NAME)).expect("backup"),
+            "{ this is not json",
+            "the unreadable file must survive the save"
+        );
+    }
+
+    #[test]
+    fn stored_combos_are_never_rewritten() {
+        let old = AppSettings::from_json(&json!({
+            "selection_hot_key": {"key": "c", "ctrl": true, "alt": true},
+        }));
+        assert_eq!(old.selection_hot_key, KeyCombo::legacy_selection());
+        // Written before the default changed, without the key.
+        let older = AppSettings::from_json(&json!({"model": "x"}));
+        assert_eq!(older.selection_hot_key, KeyCombo::legacy_selection());
+        // An unregistrable choice stays visible instead of turning into the default.
+        let cyrillic = AppSettings::from_json(&json!({
+            "hot_key": {"key": "е", "ctrl": true, "alt": true},
+        }));
+        assert_eq!(cyrillic.hot_key.key, "е");
+        assert_eq!(
+            AppSettings::default().selection_hot_key,
+            KeyCombo::selection()
+        );
     }
 
     #[test]
@@ -1045,7 +1102,7 @@ mod tests {
         assert_eq!(settings.context_window, 8192);
         assert_eq!(settings.debounce, 0.45);
         assert_eq!(settings.hot_key, KeyCombo::standard());
-        assert_eq!(settings.selection_hot_key, KeyCombo::selection());
+        assert_eq!(settings.selection_hot_key, KeyCombo::legacy_selection());
         assert_eq!(settings.result_view, "preview");
         assert_eq!(settings.last_style, "auto");
         assert_eq!(settings.last_tone, "standard");

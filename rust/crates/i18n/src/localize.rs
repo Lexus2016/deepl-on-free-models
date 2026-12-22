@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 
 use crate::app_language::AppLanguage;
 use crate::catalog;
+use crate::language_data;
 
 /// Number of translated tables in [`crate::catalog::TABLES`].
 const TABLE_COUNT: usize = 8;
@@ -170,10 +171,11 @@ fn tables() -> &'static [Table; TABLE_COUNT] {
 ///
 /// The desktop frontend needs the whole table at once to translate its own
 /// labels: English is the key, so the result maps directly onto the strings the
-/// interface already uses.
+/// interface already uses. The names of the translation languages are included
+/// under their English names, because the pickers look them up the same way.
 pub fn catalogue(language: AppLanguage) -> Vec<(&'static str, &'static str)> {
     let resolved = language.resolved();
-    match table_index(resolved) {
+    let mut entries: Vec<(&'static str, &'static str)> = match table_index(resolved) {
         Some(index) => tables()[index]
             .iter()
             .map(|(key, value)| (*key, *value))
@@ -185,7 +187,16 @@ pub fn catalogue(language: AppLanguage) -> Vec<(&'static str, &'static str)> {
             keys.sort_unstable();
             keys.into_iter().map(|key| (key, key)).collect()
         }
-    }
+    };
+    entries.extend(language_data::ALL.iter().map(|item| {
+        let name = match resolved {
+            AppLanguage::En => item.english_name,
+            AppLanguage::Uk => item.local_name,
+            other => language_data::localized_name(item.code, other).unwrap_or(item.english_name),
+        };
+        (item.english_name, name)
+    }));
+    entries
 }
 
 /// Length of the `printf` placeholder at the start of `template`, if any.
@@ -342,6 +353,21 @@ mod tests {
                     "{:?}: placeholder mismatch for {key:?} -> {value:?}",
                     TABLE_LANGUAGES[index]
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn the_frontend_catalogue_names_the_translation_languages() {
+        for (ui, name) in [
+            (AppLanguage::En, "German"),
+            (AppLanguage::Uk, "німецька"),
+            (AppLanguage::De, "Deutsch"),
+        ] {
+            let entries: HashMap<_, _> = catalogue(ui).into_iter().collect();
+            assert_eq!(entries.get("German"), Some(&name));
+            for language in &language_data::ALL {
+                assert!(entries.contains_key(language.english_name));
             }
         }
     }

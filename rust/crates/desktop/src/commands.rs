@@ -74,7 +74,7 @@ pub fn get_settings(state: State<'_, Shared>) -> Result<Value, String> {
 
 #[tauri::command]
 pub fn save_settings(state: State<'_, Shared>, settings: Value) -> Result<Value, String> {
-    controller(&state).save_settings_json(&settings);
+    controller(&state).save_settings_json(&settings)?;
     Ok(state_json(controller(&state)))
 }
 
@@ -173,14 +173,12 @@ pub fn cancel(state: State<'_, Shared>) -> Result<(), String> {
 
 #[tauri::command]
 pub fn copy_translation(state: State<'_, Shared>) -> Result<(), String> {
-    controller(&state).copy_translation();
-    Ok(())
+    controller(&state).copy_translation()
 }
 
 #[tauri::command]
 pub fn copy_source(state: State<'_, Shared>) -> Result<(), String> {
-    controller(&state).copy_source();
-    Ok(())
+    controller(&state).copy_source()
 }
 
 #[tauri::command]
@@ -309,7 +307,8 @@ pub fn cancel_write(state: State<'_, Shared>) -> Result<(), String> {
 
 #[tauri::command]
 pub fn history_list(state: State<'_, Shared>) -> Result<Value, String> {
-    Ok(serde_json::to_value(controller(&state).state().history).unwrap_or_else(|_| json!([])))
+    let entries = controller(&state).history_search("");
+    Ok(serde_json::to_value(entries).unwrap_or_else(|_| json!([])))
 }
 
 #[tauri::command]
@@ -396,10 +395,8 @@ pub fn preview_prompt(
 
 /// Clipboard content as Markdown (rich text when the app copies HTML).
 #[tauri::command]
-pub fn read_clipboard() -> Result<Value, String> {
-    let text = ofm_platform::pasteboard::clipboard_markdown()
-        .or_else(ofm_platform::pasteboard::clipboard_text);
-    Ok(match text {
+pub fn read_clipboard(state: State<'_, Shared>) -> Result<Value, String> {
+    Ok(match controller(&state).clipboard() {
         Some(text) => json!(text),
         None => Value::Null,
     })
@@ -409,9 +406,8 @@ pub fn read_clipboard() -> Result<Value, String> {
 
 /// Put arbitrary text on the clipboard (Write tab, history rows).
 #[tauri::command]
-pub fn copy_text(text: String) -> Result<(), String> {
-    ofm_platform::pasteboard::set_clipboard_text(&text, None, None);
-    Ok(())
+pub fn copy_text(state: State<'_, Shared>, text: String) -> Result<(), String> {
+    controller(&state).copy_text(&text)
 }
 
 /// Open a link in the user's browser.

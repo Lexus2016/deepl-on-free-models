@@ -112,11 +112,9 @@ fn apply_startup_actions(controller: &Arc<AppController>, arguments: &[String]) 
                     index += 1;
                 }
             }
-            "--write-text" => {
-                if arguments.get(index + 1).is_some() {
-                    controller.set_tab("write");
-                    index += 1;
-                }
+            "--write-text" if arguments.get(index + 1).is_some() => {
+                controller.set_tab("write");
+                index += 1;
             }
             "--translate-clipboard" => controller.translate_clipboard(),
             "--connect" => controller.connect_and_load_models(),
@@ -159,10 +157,7 @@ fn main() {
             let Some(startup) = parse_arguments(arguments) else {
                 return;
             };
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            show_main_window(app);
             let shared = app.state::<Shared>();
             apply_startup_actions(&shared.controller, arguments);
             if startup.catalog || startup.write_text.is_some() || startup.tab.is_some() {
@@ -322,15 +317,13 @@ fn main() {
 
 /// Register both global shortcuts and dispatch them from a polling thread.
 fn install_hotkeys(app: &tauri::AppHandle, controller: Arc<AppController>) {
-    use ofm_config::KeyCombo;
-    use ofm_platform::hotkeys::{run_hotkey_loop, HotkeyManager};
+    use ofm_platform::hotkeys::{
+        run_hotkey_loop, HotkeyChange, HotkeyManager, MESSAGE_UNSUPPORTED,
+    };
     use std::sync::mpsc::channel;
 
     if !HotkeyManager::is_supported() {
-        controller.set_hotkey_message(
-            "clipboard",
-            Some("Global shortcuts are not available on this system.".to_string()),
-        );
+        controller.set_hotkey_message("clipboard", Some(ofm_app::localized(MESSAGE_UNSUPPORTED)));
         return;
     }
 
@@ -340,9 +333,11 @@ fn install_hotkeys(app: &tauri::AppHandle, controller: Arc<AppController>) {
     // thread, which is also where the OS expects them.  The captures
     // themselves run on worker threads: a slow clipboard read or a panicking
     // conversion must never stop the loop that keeps the shortcuts alive.
-    let (updates, changes) = channel::<(KeyCombo, KeyCombo)>();
+    let (updates, changes) = channel::<HotkeyChange>();
     let settings = controller.state().settings;
-    let _ = updates.send((settings.hot_key.clone(), settings.selection_hot_key.clone()));
+    let _ = updates.send((settings.hot_key, settings.selection_hot_key).into());
+    // The settings dialog waits for the answer before anything is saved.
+    controller.connect_hotkeys(updates.clone());
 
     // Forward every settings change to the owning thread.
     let mut events = controller.subscribe();
@@ -354,7 +349,7 @@ fn install_hotkeys(app: &tauri::AppHandle, controller: Arc<AppController>) {
                 Ok(AppEvent::Settings { .. }) => {
                     let settings = watch_controller.state().settings;
                     if settings_updates
-                        .send((settings.hot_key.clone(), settings.selection_hot_key.clone()))
+                        .send((settings.hot_key, settings.selection_hot_key).into())
                         .is_err()
                     {
                         log::warn!("the hotkey thread is gone; shortcut changes cannot be applied");
@@ -402,7 +397,7 @@ fn install_hotkeys(app: &tauri::AppHandle, controller: Arc<AppController>) {
                         action,
                         result
                             .err()
-                            .map(|error| error.message_key.replace("%@", &combo.display())),
+                            .map(|error| error.message_with(&combo.display())),
                     );
                 },
                 None,
@@ -416,23 +411,53 @@ fn install_hotkeys(app: &tauri::AppHandle, controller: Arc<AppController>) {
         log::error!("could not start the global hotkey thread: {error}");
         controller.set_hotkey_message(
             "clipboard",
-            Some("Global shortcuts could not be started.".to_string()),
+            Some(ofm_app::localized("Global shortcuts could not be started.")),
         );
         controller.set_hotkey_message(
             "selection",
-            Some("Global shortcuts could not be started.".to_string()),
+            Some(ofm_app::localized("Global shortcuts could not be started.")),
         );
     }
 }
 
+/// The window operations that bring the app to the front.
+trait Reveal {
+    fn restore(&self);
+    fn show(&self);
+    fn focus(&self);
+}
+
+impl<R: tauri::Runtime> Reveal for tauri::WebviewWindow<R> {
+    fn restore(&self) {
+        let _ = self.unminimize();
+    }
+
+    fn show(&self) {
+        let _ = tauri::WebviewWindow::show(self);
+    }
+
+    fn focus(&self) {
+        let _ = self.set_focus();
+    }
+}
+
+/// Bring a hidden or minimised window to the front.
+///
+/// Windows counts a minimised window as visible: showing it does nothing and
+/// focusing it is skipped, so it has to be restored first.
+fn reveal(window: &impl Reveal) {
+    window.restore();
+    window.show();
+    window.focus();
+}
+
 /// Show and focus the main window.
 ///
-/// Shared by the tray menu and the tray left-click handler so the two cannot
-/// drift apart.
+/// Shared by the tray, the shortcuts and a second launch of the app so that
+/// they cannot drift apart.
 fn show_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
+        reveal(&window);
     }
 }
 
@@ -494,4 +519,46 @@ fn install_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>
 
     builder.build(app)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// Behaves like tao on Windows.
+    #[derive(Default)]
+    struct FakeWindow {
+        minimised: RefCell<bool>,
+        visible: RefCell<bool>,
+        focused: RefCell<bool>,
+    }
+
+    impl Reveal for FakeWindow {
+        fn restore(&self) {
+            self.minimised.replace(false);
+        }
+
+        fn show(&self) {
+            self.visible.replace(true);
+        }
+
+        fn focus(&self) {
+            let reachable = *self.visible.borrow() && !*self.minimised.borrow();
+            self.focused.replace(reachable);
+        }
+    }
+
+    #[test]
+    fn a_minimised_window_comes_back() {
+        for (minimised, visible) in [(true, true), (false, false), (true, false)] {
+            let window = FakeWindow {
+                minimised: RefCell::new(minimised),
+                visible: RefCell::new(visible),
+                ..FakeWindow::default()
+            };
+            reveal(&window);
+            assert!(*window.focused.borrow());
+        }
+    }
 }

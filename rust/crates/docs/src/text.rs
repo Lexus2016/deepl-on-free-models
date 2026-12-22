@@ -15,6 +15,12 @@ use crate::encoding;
 use crate::error::{unreadable, DocumentError};
 use crate::io;
 
+/// Most characters of one unit.
+///
+/// A log or a subtitle file may not have a single blank line. As one unit it
+/// would show no progress and lose everything on a failure near its end.
+const UNIT_CHARS: usize = 4_000;
+
 /// One physical line inside a translatable unit, with its layout offsets.
 #[derive(Debug)]
 struct UnitLine {
@@ -305,8 +311,28 @@ pub(crate) fn text_units(text: &str, markdown: bool) -> Vec<TextUnit> {
                 paragraph_end,
             );
         } else {
+            let size = paragraph_start.map_or(0, |first| text[first..end].chars().count());
+            if size > UNIT_CHARS {
+                flush_paragraph(
+                    text,
+                    &mut units,
+                    &mut cursor,
+                    &mut paragraph_start,
+                    paragraph_end,
+                );
+            }
+            // One line can be longer still: cut it between sentences or words.
+            let mut from = start;
+            while let Some(length) = cut_length(&text[from..end]) {
+                units.extend(
+                    (cursor < from).then(|| TextUnit::literal(text[cursor..from].to_string())),
+                );
+                units.push(TextUnit::paragraph(text[from..from + length].to_string()));
+                from += length;
+                cursor = from;
+            }
             if paragraph_start.is_none() {
-                paragraph_start = Some(start);
+                paragraph_start = Some(from);
             }
             paragraph_end = end;
         }
@@ -323,6 +349,26 @@ pub(crate) fn text_units(text: &str, markdown: bool) -> Vec<TextUnit> {
         units.push(TextUnit::literal(text[cursor..].to_string()));
     }
     units
+}
+
+/// Where to cut a line that does not fit into one unit, in bytes.
+fn cut_length(line: &str) -> Option<usize> {
+    let (limit, _) = line.char_indices().nth(UNIT_CHARS)?;
+    let head = &line[..limit];
+    let after = |cut: usize, character: char| cut + character.len_utf8();
+    let sentence = head
+        .char_indices()
+        .rev()
+        .find(|(_, character)| matches!(character, '.' | '!' | '?' | '…' | '。' | '！' | '？'))
+        .map(|(cut, character)| after(cut, character))
+        .filter(|cut| *cut > limit / 2);
+    let word = head
+        .char_indices()
+        .rev()
+        .find(|(_, character)| character.is_whitespace())
+        .map(|(cut, character)| after(cut, character))
+        .filter(|cut| *cut > limit / 2);
+    Some(sentence.or(word).unwrap_or(limit))
 }
 
 fn flush_paragraph(
@@ -401,6 +447,34 @@ mod tests {
         assert_eq!(translated, vec!["Start"]);
         let joined: String = units.iter().map(|unit| unit.text.as_str()).collect();
         assert_eq!(joined, unclosed);
+    }
+
+    /// The same vectors as `StabilityTests.testTextWithoutBlankLines…`.
+    #[test]
+    fn text_without_blank_lines_is_cut_into_bounded_units() {
+        let lines = (1..=2000)
+            .map(|number| format!("Line number {number} of a plain text log."))
+            .collect::<Vec<String>>()
+            .join("\r\n");
+        let sentences = "One very long paragraph on a single line. ".repeat(400);
+        let solid = "漢".repeat(9_000);
+        for text in [&lines, &sentences, &solid] {
+            let units = text_units(text, false);
+            let joined: String = units.iter().map(|unit| unit.text.as_str()).collect();
+            assert_eq!(&joined, text);
+            assert!(units.len() > 1);
+            assert!(units
+                .iter()
+                .all(|unit| unit.text.chars().count() <= UNIT_CHARS));
+        }
+        assert!(text_units(&lines, false)[0]
+            .text
+            .ends_with("plain text log."));
+        assert!(text_units(&sentences, false)[0].text.ends_with("line."));
+
+        let copied = translate_text(&lines, false, &mut |text| Ok(text.to_string()), None, None)
+            .expect("translated");
+        assert_eq!(copied, lines);
     }
 
     #[test]

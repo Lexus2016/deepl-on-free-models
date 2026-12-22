@@ -21,7 +21,7 @@ fn sanitizer_accepts_a_language_reference() {
         None
     );
     assert_eq!(
-        OutputSanitizer::is_degenerate("Hello", "Hello", ukrainian),
+        OutputSanitizer::is_degenerate("hello", "hello", ukrainian),
         Some(DegenerateReason::Script)
     );
 }

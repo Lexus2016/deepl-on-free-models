@@ -209,30 +209,28 @@ fn scan(xml: &[u8]) -> Result<Scan, String> {
                     }
                 }
             }
-            Event::Empty(ref element) => {
-                if skip_from.is_none() {
-                    let qualified = element.name();
-                    let name = qualified.as_ref();
-                    match name {
-                        b"w:p" => {
-                            paragraphs.push(String::new());
-                        }
-                        b"w:t" => {
-                            nodes.push(TextNode {
-                                element_start: start,
-                                content_start: end,
-                                content_end: end,
-                                element_end: end,
-                                self_closing: true,
-                                paragraph: stack.last().copied(),
-                                preserve: has_preserve(element),
-                                name: name.to_vec(),
-                                text: String::new(),
-                            });
-                        }
-                        b"w:tab" | b"w:br" | b"w:cr" => push_space(&mut paragraphs, &stack),
-                        _ => {}
+            Event::Empty(ref element) if skip_from.is_none() => {
+                let qualified = element.name();
+                let name = qualified.as_ref();
+                match name {
+                    b"w:p" => {
+                        paragraphs.push(String::new());
                     }
+                    b"w:t" => {
+                        nodes.push(TextNode {
+                            element_start: start,
+                            content_start: end,
+                            content_end: end,
+                            element_end: end,
+                            self_closing: true,
+                            paragraph: stack.last().copied(),
+                            preserve: has_preserve(element),
+                            name: name.to_vec(),
+                            text: String::new(),
+                        });
+                    }
+                    b"w:tab" | b"w:br" | b"w:cr" => push_space(&mut paragraphs, &stack),
+                    _ => {}
                 }
             }
             Event::End(ref element) => {
@@ -258,28 +256,22 @@ fn scan(xml: &[u8]) -> Result<Scan, String> {
                     }
                 }
             }
-            Event::Text(ref text) => {
-                if skip_from.is_none() {
-                    if let Some(index) = open_text {
-                        let decoded = text.xml10_content().map_err(|error| error.to_string())?;
-                        collect_text(&mut nodes, &mut paragraphs, &stack, index, &decoded);
-                    }
+            Event::Text(ref text) if skip_from.is_none() => {
+                if let Some(index) = open_text {
+                    let decoded = text.xml10_content().map_err(|error| error.to_string())?;
+                    collect_text(&mut nodes, &mut paragraphs, &stack, index, &decoded);
                 }
             }
-            Event::CData(ref data) => {
-                if skip_from.is_none() {
-                    if let Some(index) = open_text {
-                        let decoded = data.decode().map_err(|error| error.to_string())?;
-                        collect_text(&mut nodes, &mut paragraphs, &stack, index, &decoded);
-                    }
+            Event::CData(ref data) if skip_from.is_none() => {
+                if let Some(index) = open_text {
+                    let decoded = data.decode().map_err(|error| error.to_string())?;
+                    collect_text(&mut nodes, &mut paragraphs, &stack, index, &decoded);
                 }
             }
-            Event::GeneralRef(ref reference) => {
-                if skip_from.is_none() {
-                    if let Some(index) = open_text {
-                        let decoded = resolve_reference(reference)?;
-                        collect_text(&mut nodes, &mut paragraphs, &stack, index, &decoded);
-                    }
+            Event::GeneralRef(ref reference) if skip_from.is_none() => {
+                if let Some(index) = open_text {
+                    let decoded = resolve_reference(reference)?;
+                    collect_text(&mut nodes, &mut paragraphs, &stack, index, &decoded);
                 }
             }
             Event::Eof => break,

@@ -114,16 +114,25 @@ impl Node {
     }
 }
 
+/// Deepest element nesting that is kept.
+///
+/// Rendering recurses per level, and clipboard HTML comes from any program: a
+/// few thousand nested tags would overflow the stack and end the process.
+const MAX_DEPTH: usize = 256;
+
 #[derive(Debug)]
 struct TreeBuilder {
     /// `stack[0]` is the synthetic root; its tag is `#root`.
     stack: Vec<Node>,
+    /// Open elements beyond [`MAX_DEPTH`]; their text goes to the last node.
+    flattened: Vec<String>,
 }
 
 impl TreeBuilder {
     fn new() -> Self {
         Self {
             stack: vec![Node::new("#root".to_string(), HashMap::new())],
+            flattened: Vec::new(),
         }
     }
 
@@ -172,12 +181,18 @@ impl TreeBuilder {
             if let Some(parent) = self.stack.last_mut() {
                 parent.children.push(Child::Node(node));
             }
+        } else if self.stack.len() > MAX_DEPTH {
+            self.flattened.push(node.tag);
         } else {
             self.stack.push(node);
         }
     }
 
     fn end_tag(&mut self, tag: &str) {
+        if let Some(index) = self.flattened.iter().rposition(|open| open == tag) {
+            self.flattened.truncate(index);
+            return;
+        }
         if let Some(index) = self.stack.iter().rposition(|node| node.tag == tag) {
             if index > 0 {
                 self.close_to(index);
@@ -1574,5 +1589,18 @@ mod tests {
         assert_eq!(decode_entities("&#0;"), "\u{fffd}");
         assert_eq!(decode_entities("&notanentity;"), "&notanentity;");
         assert_eq!(numeric_entity(0x80), '\u{20ac}');
+    }
+
+    /// Clipboard HTML is untrusted: a page with absurd nesting must not end the
+    /// process with a stack overflow.
+    #[test]
+    fn absurdly_nested_html_keeps_its_text() {
+        let depth = 50_000;
+        let html = format!(
+            "{}hi{}<p>end</p>",
+            "<div>".repeat(depth),
+            "</div>".repeat(depth)
+        );
+        assert_eq!(html_to_markdown(&html), "hi\n\nend");
     }
 }

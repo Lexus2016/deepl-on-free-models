@@ -121,6 +121,7 @@
   const nativeCore = window.__TAURI__ && window.__TAURI__.core;
   const NATIVE = !!(nativeCore && typeof nativeCore.invoke === "function");
   const MOCK = window.OFM_MOCK || null;
+  const KEYS = window.OFM_KEYS;
 
   const t = typeof window.t === "function" ? window.t : (key) => key;
   const LANGS = Array.isArray(window.OFM_LANGUAGES) ? window.OFM_LANGUAGES : [];
@@ -182,6 +183,12 @@
     debounced.cancel = function cancel() {
       if (timer) clearTimeout(timer);
       timer = 0;
+    };
+    // Run a pending call now; returns its result, or undefined when idle.
+    debounced.flush = function flush() {
+      if (!timer) return undefined;
+      debounced.cancel();
+      return fn();
     };
     return debounced;
   }
@@ -313,7 +320,13 @@
   function languageName(code) {
     if (!code || code === "auto") return tr("Auto-detect");
     const found = LANGS.find((item) => item.code === code);
-    return found ? tr(found.name) : String(code).toUpperCase();
+    return found ? languageLabel(found.name) : String(code).toUpperCase();
+  }
+
+  /** The core keeps language names in lower case where the language does. */
+  function languageLabel(name) {
+    const label = tr(name);
+    return label.charAt(0).toLocaleUpperCase() + label.slice(1);
   }
 
   function relativeDate(iso) {
@@ -396,17 +409,19 @@
       tab: "Tab",
       backspace: "Backspace",
       delete: "Delete",
-      arrowup: "↑",
-      arrowdown: "↓",
-      arrowleft: "←",
-      arrowright: "→",
+      insert: "Insert",
+      home: "Home",
+      end: "End",
+      pageup: "Page Up",
+      pagedown: "Page Down",
+      printscreen: "Print Screen",
+      up: "↑",
+      down: "↓",
+      left: "←",
+      right: "→",
     };
     parts.push(labels[key] || (key.length === 1 ? key.toUpperCase() : key.toUpperCase()));
     return parts.join("+");
-  }
-
-  function comboIsValid(combo) {
-    return !!(combo && combo.key && (combo.ctrl || combo.alt || combo.meta));
   }
 
   /* ------------------------------------------------------------ normalising */
@@ -460,7 +475,7 @@
       translateInOneRequest: true,
       debounce: 0.45,
       hotKey: { key: "t", ctrl: true, alt: true, shift: false, meta: false },
-      selectionHotKey: { key: "c", ctrl: true, alt: true, shift: false, meta: false },
+      selectionHotKey: { key: "d", ctrl: true, alt: true, shift: false, meta: false },
       showInMenuBar: true,
       speechVoiceId: "",
       keepHistory: true,
@@ -608,6 +623,7 @@
       resultName: pick(raw, ["resultName", "result_name"], null) || null,
       message: asString(pick(raw, ["message"], ""), ""),
       warnings: Math.max(0, Math.round(asNumber(pick(raw, ["warnings"], 0), 0))),
+      incomplete: asBool(pick(raw, ["incomplete"], false), false),
       fallback: asBool(pick(raw, ["fallback"], false), false),
       fallbackLabel: asString(pick(raw, ["fallbackLabel", "fallback_label"], ""), ""),
       saveError: pick(raw, ["saveError", "save_error"], null) || null,
@@ -649,6 +665,7 @@
       completed: 0,
       total: 0,
       warningCount: 0,
+      incomplete: false,
       errorMessage: null,
       sourceLanguage: "auto",
       targetLanguage: "en",
@@ -674,7 +691,6 @@
       loginItemError: null,
       fileJob: null,
       write: normalizeWrite(null),
-      history: [],
       historyError: false,
       settings: defaultSettings(),
       version: "",
@@ -697,6 +713,7 @@
     state.completed = Math.max(0, Math.round(asNumber(pick(raw, ["completed"], 0), 0)));
     state.total = Math.max(0, Math.round(asNumber(pick(raw, ["total"], 0), 0)));
     state.warningCount = Math.max(0, Math.round(asNumber(pick(raw, ["warningCount", "warning_count"], 0), 0)));
+    state.incomplete = asBool(pick(raw, ["incomplete"], false), false);
     state.errorMessage = pick(raw, ["errorMessage", "error_message"], null) || null;
     state.sourceLanguage = asString(pick(raw, ["sourceLanguage", "source_language"], "auto"), "auto");
     state.targetLanguage = asString(pick(raw, ["targetLanguage", "target_language"], "en"), "en");
@@ -751,7 +768,6 @@
     state.loginItemError = pick(raw, ["loginItemError", "login_item_error"], null) || null;
     state.fileJob = normalizeFileJob(pick(raw, ["fileJob", "file_job"], null));
     state.write = normalizeWrite(pick(raw, ["write"], null));
-    state.history = normalizeHistory(pick(raw, ["history"], []));
     state.historyError = asBool(pick(raw, ["historyError", "history_error"], false), false);
     state.settings = normalizeSettings(pick(raw, ["settings"], null));
     state.version = asString(pick(raw, ["version"], ""), "");
@@ -806,6 +822,12 @@
   const local = {
     settingsDraft: null,
     settingsSnapshot: null,
+    // Form content right after it was filled; a difference is an unsaved edit.
+    settingsBaseline: "",
+    // Connect, Load models and the catalogue save before the user does.
+    settingsApplied: false,
+    // Unsaved form put aside when a shortcut brought a translation forward.
+    settingsSuspended: null,
     settingsModelsSnapshot: null,
     settingsFallbackModelsSnapshot: null,
     // The provider whose key each API-key field currently holds. Switching the
@@ -823,6 +845,8 @@
     diagnostics: null,
     settingsTab: "model",
     modelFilter: "",
+    // The snapshot carries no entries; `history_list` fills this.
+    history: [],
     historyQuery: "",
     historyResults: null,
     historySearchTimer: 0,
@@ -839,10 +863,9 @@
     writeTarget: "",
     writeTargetChosen: false,
     writeStale: false,
-    writePending: false,
-    writeSubmittedAt: 0,
-    writeSawRunning: false,
-    writeCancelSent: false,
+    // False from an edit or Cancel until the next run reports its start, so a
+    // late event of the cancelled run cannot bring its text back.
+    writeAccept: true,
     writeView: "preview",
     writeBusy: false,
     writeBusyAt: 0,
@@ -906,7 +929,7 @@
 
   function send(name, args) {
     return invoke(name, args).catch((error) => {
-      showToast(errorText(error));
+      showError(error);
       return null;
     });
   }
@@ -1020,6 +1043,7 @@
       "fileProgressState",
       "cancelFileBtn",
       "fileResult",
+      "fileResultTitle",
       "fileResultName",
       "fileWarnings",
       "fileFallback",
@@ -1134,6 +1158,8 @@
       "aboutSettingsPath",
       "aboutHistoryPath",
       "aboutSecretBackend",
+      "settingsError",
+      "settingsHint",
       "settingsCancel",
       "settingsSave",
       "catalogDialog",
@@ -1173,7 +1199,7 @@
     // Language pickers (source includes Auto-detect).
     const languageOptions = LANGS.map((item) => ({
       value: item.code,
-      label: tr(item.name),
+      label: languageLabel(item.name),
     }));
     const collator = new Intl.Collator(uiLanguageCode());
     languageOptions.sort((first, second) => collator.compare(first.label, second.label));
@@ -1511,8 +1537,8 @@
     if (!message && state.historyError && state.tab === "history") {
       message = tr("Could not read or save translation history.");
     }
-    if (!message && state.hotkeyMessage && state.tab !== "translate") {
-      message = state.hotkeyMessage;
+    if (!message) {
+      message = [state.hotkeyMessage, state.selectionHotkeyMessage].filter(Boolean).join(" ");
     }
     els.statusError.textContent = message;
     els.statusError.title = message;
@@ -1574,7 +1600,11 @@
     const showResult = hasResult && !showError;
     const showEmpty = !translating && !showError && !hasResult;
 
+    // Progress and Stop stay above the scrolling text while it streams.
     els.resultProgress.hidden = !showProgress;
+    els.resultProgress.classList.toggle("is-compact", hasResult);
+    els.resultScroll.hidden = showProgress && !hasResult;
+    els.resultView.setAttribute("aria-busy", translating ? "true" : "false");
     els.resultError.hidden = !showError;
     els.resultView.hidden = !showResult;
     els.resultEmpty.hidden = !showEmpty;
@@ -1618,7 +1648,10 @@
     els.speakResultBtn.classList.toggle("is-active", state.speaking === "translation");
 
     // Warning pill.
-    if (state.warningCount > 0) {
+    if (state.incomplete && hasResult && !translating) {
+      els.warningPill.hidden = false;
+      els.warningPill.textContent = tr("Incomplete");
+    } else if (state.warningCount > 0) {
       els.warningPill.hidden = false;
       els.warningPill.textContent = tr(
         state.warningCount === 1 ? "%d warning" : "%d warnings",
@@ -1660,15 +1693,30 @@
     }
   }
 
+  // What each container shows: the key, and the HTML of every painted block.
+  const painted = new WeakMap();
+
   function paintResult(container, text, mode) {
     const key = mode + "\u0000" + text;
-    if (container.dataset.renderKey === key) return;
-    container.dataset.renderKey = key;
-    container.replaceChildren();
-    if (!text) return;
+    const before = painted.get(container) || { key: null, mode: "", blocks: [] };
+    if (before.key === key) return;
     if (mode === "preview") {
-      container.innerHTML = renderMarkdown(text);
-    } else if (mode === "markdown") {
+      // Keep the unchanged leading blocks: a stream only grows at the end, and
+      // replacing them would drop the user's selection on every partial.
+      const blocks = parseBlocks(text).map((block) => renderBlocks([block]));
+      let same = 0;
+      if (before.mode === mode && container.children.length === before.blocks.length) {
+        while (same < blocks.length && blocks[same] === before.blocks[same]) same += 1;
+      }
+      while (container.childNodes.length > same) container.lastChild.remove();
+      container.insertAdjacentHTML("beforeend", blocks.slice(same).join(""));
+      painted.set(container, { key: key, mode: mode, blocks: blocks });
+      return;
+    }
+    container.replaceChildren();
+    painted.set(container, { key: key, mode: mode, blocks: [] });
+    if (!text) return;
+    if (mode === "markdown") {
       const pre = el("pre", "markdown-source");
       const code = el("code");
       code.textContent = text;
@@ -1692,7 +1740,9 @@
     els.fileSelected.hidden = !job;
     els.fileActions.hidden = !job || running;
     els.fileProgress.hidden = !running;
-    els.fileResult.hidden = !done;
+    // Stop and an error can leave a partly translated file worth saving.
+    const saveable = !running && !!job && (done || !!job.output);
+    els.fileResult.hidden = !saveable;
     els.fileError.hidden = !failed;
     const formatNote = job?.kind === "pdf"
       ? tr("The exported PDF retains the original text layer. Scanned pages require text recognition first.")
@@ -1742,10 +1792,14 @@
       els.fileProgressState.textContent = label;
     }
 
-    if (done) {
+    if (saveable) {
       const output = job.output || "";
+      els.fileResultTitle.textContent = tr(job.incomplete ? "Incomplete" : "Translation complete");
       els.fileResultName.textContent = job.resultName || (output ? basename(output) : "");
-      if (job.warnings > 0) {
+      if (job.incomplete) {
+        els.fileWarnings.hidden = false;
+        els.fileWarnings.textContent = tr("The rest of the file is still in the original language.");
+      } else if (job.warnings > 0) {
         els.fileWarnings.hidden = false;
         els.fileWarnings.textContent = tr(
           "Some paragraphs are still in the original language (%d).",
@@ -1790,10 +1844,12 @@
     // Rust writes the localised sentence into `error` even on success when
     // paragraphs were left untranslated; with output it is a warning, not a
     // fatal error.
-    const warningText =
+    let warningText =
       output && (warnings > 0 || message)
         ? message || tr(warnings === 1 ? "%d warning" : "%d warnings", warnings)
         : "";
+    // An error without untranslated paragraphs means the text was cut short.
+    if (output && message && !warnings) warningText = tr("Incomplete") + ": " + message;
     const fatalError = message && !output ? message : "";
 
     // Show the language the model used for an automatic choice until the user
@@ -1823,14 +1879,16 @@
     setSegment(els.writeViewSwitch, "view", local.writeView);
 
     const showError = !busy && !!fatalError;
-    const showOutput = !busy && !!output;
+    // The core streams the rewrite; show it as it grows.
+    const showOutput = !!output;
     const showEmpty = !busy && !showError && !showOutput;
 
     els.writeError.hidden = !showError;
     els.writeResultView.hidden = !showOutput;
     els.writeEmpty.hidden = !showEmpty;
-    els.writeBusyState.hidden = !busy;
-    els.writeWarnings.hidden = !(showOutput && warningText);
+    els.writeBusyState.hidden = !busy || showOutput;
+    els.writeWarnings.hidden = busy || !(showOutput && warningText);
+    els.writeResultView.setAttribute("aria-busy", busy ? "true" : "false");
 
     if (showError) els.writeErrorText.textContent = fatalError;
     if (showOutput) {
@@ -1839,11 +1897,10 @@
       els.writeWarnings.textContent = warningText;
     } else if (!showError) {
       els.writeResultCounter.textContent = "";
-      els.writeResultView.replaceChildren();
-      els.writeResultView.dataset.renderKey = "";
+      paintResult(els.writeResultView, "", local.writeView);
       els.writeWarnings.textContent = "";
     }
-    els.writeDuration.textContent = showOutput ? formatDuration(write.durationMs) : "";
+    els.writeDuration.textContent = showOutput && !busy ? formatDuration(write.durationMs) : "";
   }
 
   function defaultFileTarget() {
@@ -1877,11 +1934,11 @@
 
   function historyVisibleEntries() {
     const query = local.historyQuery.trim();
-    if (!query) return state.history;
+    if (!query) return local.history;
     const needle = query.toLowerCase();
     // history_search only looks at the two texts; extend it locally so the
     // engine, style, tone and localised language names are searchable too.
-    const matches = state.history.filter((entry) => historyEntryMatches(entry, needle));
+    const matches = local.history.filter((entry) => historyEntryMatches(entry, needle));
     if (!Array.isArray(local.historyResults)) return matches;
     const seen = new Set(matches.map((entry) => entry.id));
     const extra = local.historyResults.filter((entry) => !seen.has(entry.id));
@@ -1897,7 +1954,7 @@
     const empty = entries.length === 0;
     els.historyEmpty.hidden = !empty;
     if (empty) {
-      if (!state.history.length) {
+      if (!local.history.length) {
         els.historyEmptyTitle.textContent = tr("History is empty");
         els.historyEmptyText.textContent = tr("Translations will be saved here automatically.");
       } else {
@@ -1906,9 +1963,22 @@
       }
     }
 
+    // Rebuilding the rows drops the focus; put it back on the same action, or
+    // on the row that took the place of a deleted one.
+    const focused = els.historyList.contains(document.activeElement) ? document.activeElement : null;
+    const action = focused ? focused.dataset.action : "";
+    const focusedRow = focused ? focused.closest(".history-row") : null;
+    const position = focusedRow ? Array.from(els.historyList.children).indexOf(focusedRow) : -1;
     const rows = entries.map(historyRow);
     els.historyList.replaceChildren(...rows);
-    els.historyClearBtn.disabled = !state.history.length;
+    if (focusedRow) {
+      const row =
+        rows.find((item) => item.dataset.id === focusedRow.dataset.id) ||
+        rows[Math.min(position, rows.length - 1)];
+      const target = row && row.querySelector('[data-action="' + action + '"]');
+      (target || els.historySearch).focus();
+    }
+    els.historyClearBtn.disabled = !local.history.length;
   }
 
   function historyRow(entry) {
@@ -1938,6 +2008,7 @@
     main.append(meta);
     main.append(el("p", "history-source", entry.sourceText));
     main.append(el("p", "history-translation", entry.translatedText));
+    main.querySelectorAll("p").forEach((text) => { text.dir = "auto"; });
 
     const actions = el("div", "history-actions");
     actions.append(
@@ -2005,11 +2076,20 @@
 
   function openSettings(tab) {
     if (!els.settingsDialog.open) {
-      local.settingsSnapshot = cloneSettings(state.settings);
-      local.settingsModelsSnapshot = state.providerModels.slice();
-      local.settingsFallbackModelsSnapshot = state.fallbackModels.slice();
+      const suspended = local.settingsSuspended;
+      local.settingsSuspended = null;
       rememberProviderKeys(state.settings);
-      local.settingsDraft = cloneSettings(state.settings);
+      if (suspended) {
+        local.settingsSnapshot = suspended.snapshot;
+        local.settingsApplied = suspended.applied;
+        local.settingsDraft = suspended.draft;
+      } else {
+        local.settingsSnapshot = cloneSettings(state.settings);
+        local.settingsModelsSnapshot = state.providerModels.slice();
+        local.settingsFallbackModelsSnapshot = state.fallbackModels.slice();
+        local.settingsApplied = false;
+        local.settingsDraft = cloneSettings(state.settings);
+      }
       local.modelFilter = "";
       els.modelFilter.value = "";
       local.promptStyle = state.style;
@@ -2019,6 +2099,8 @@
           ? state.targetLanguage
           : state.settings.lastTargetCode || "en";
       populateSettings(local.settingsDraft);
+      showSettingsError("");
+      local.settingsBaseline = suspended ? suspended.baseline : JSON.stringify(collectSettings());
       els.settingsDialog.showModal();
       dialogStackPush(els.settingsDialog);
       syncModalState();
@@ -2041,13 +2123,55 @@
     return JSON.parse(JSON.stringify(settings));
   }
 
-  function settingsFormDiffersFromSnapshot() {
-    const snapshot = local.settingsSnapshot;
-    if (!snapshot) return false;
-    try {
-      return JSON.stringify(collectSettings()) !== JSON.stringify(snapshot);
-    } catch (error) {
-      return true;
+  function settingsAreDirty() {
+    return !!local.settingsDraft && JSON.stringify(collectSettings()) !== local.settingsBaseline;
+  }
+
+  /** An error the user has to act on stays inside the dialog. */
+  function showSettingsError(message) {
+    els.settingsError.textContent = message;
+    els.settingsError.hidden = !message;
+    els.settingsHint.hidden = !!message;
+  }
+
+  /** Cancel, Esc and a click outside: ask before dropping unsaved edits. */
+  async function requestCloseSettings() {
+    if (
+      settingsAreDirty() &&
+      !(await askConfirm({
+        title: "Discard unsaved changes?",
+        text: "The changes in Settings have not been saved.",
+        ok: "Discard",
+      }))
+    ) {
+      return;
+    }
+    await cancelSettings();
+  }
+
+  /**
+   * A shortcut replaced the source text while a dialog was open: get out of the
+   * way so the translation is visible, and keep an edited Settings form.
+   */
+  function yieldDialogs() {
+    if (!topDialog()) return;
+    if (els.settingsDialog.open && settingsAreDirty()) {
+      local.settingsSuspended = {
+        draft: cloneSettings(collectSettings()),
+        snapshot: local.settingsSnapshot,
+        baseline: local.settingsBaseline,
+        applied: local.settingsApplied,
+      };
+    }
+    [els.confirmDialog, els.languageDialog, els.catalogDialog].forEach((dialog) => {
+      if (dialog.open) dialog.close();
+    });
+    if (!els.settingsDialog.open) return;
+    if (local.settingsSuspended) {
+      els.settingsDialog.close();
+      showToast(tr("Unsaved settings were kept. Open Settings to continue."));
+    } else {
+      void cancelSettings();
     }
   }
 
@@ -2057,7 +2181,9 @@
     const snapshot = local.settingsSnapshot;
     const models = local.settingsModelsSnapshot;
     const fallbackModels = local.settingsFallbackModelsSnapshot;
-    const changed = settingsFormDiffersFromSnapshot();
+    // Without Connect, Load models or a catalogue pick nothing was saved, so
+    // there is nothing to restore.
+    const changed = local.settingsApplied;
     local.settingsDraft = snapshot ? cloneSettings(snapshot) : null;
     local.settingsSnapshot = null;
     if (snapshot) {
@@ -2074,7 +2200,7 @@
     render();
     if (changed) {
       try {
-        await invoke("save_settings", { settings: snapshot });
+        await invoke("save_settings", { settings: settingsPayload(snapshot) });
         // Confirm the controller really is back on the snapshot (rather than
         // trusting the form we restored).
         const restored = await invoke("get_settings");
@@ -2083,7 +2209,7 @@
           render();
         }
       } catch (error) {
-        showToast(errorText(error));
+        showError(error);
       }
     }
   }
@@ -2100,6 +2226,9 @@
       (dialog) => dialog && dialog.open
     );
     document.body.classList.toggle("has-modal", open);
+    // A modal dialog covers the page and makes it inert, toasts included.
+    const host = topDialog() || document.body;
+    if (els.toastRegion.parentElement !== host) host.append(els.toastRegion);
   }
 
   function dialogStackPush(dialog) {
@@ -2128,7 +2257,7 @@
     const dialog = topDialog();
     if (!dialog) return false;
     if (dialog === els.settingsDialog) {
-      void cancelSettings();
+      void requestCloseSettings();
     } else {
       dialog.close();
     }
@@ -2216,8 +2345,6 @@
 
     els.hotkeyStandard.textContent = comboDisplay(draft.hotKey);
     els.hotkeySelection.textContent = comboDisplay(draft.selectionHotKey);
-    els.hotkeyStandard.dataset.combo = JSON.stringify(draft.hotKey);
-    els.hotkeySelection.dataset.combo = JSON.stringify(draft.selectionHotKey);
     hideHotkeyError();
 
     els.settingsVersion.textContent =
@@ -2781,7 +2908,7 @@
     try {
       await invoke("set_login_item", { enabled: enabled });
     } catch (error) {
-      showToast(errorText(error));
+      showError(error);
     }
     await refreshLoginItem();
   }
@@ -2882,26 +3009,43 @@
     draft.showInMenuBar = els.trayToggle.checked;
     draft.interfaceLanguage = els.interfaceLanguageSelect.value;
     draft.speechVoiceId = els.voiceSelect.value;
-    draft.hotKey = parseCombo(els.hotkeyStandard.dataset.combo || comboDisplay(draft.hotKey));
-    draft.selectionHotKey = parseCombo(
-      els.hotkeySelection.dataset.combo || comboDisplay(draft.selectionHotKey)
-    );
+    // The recorder writes `hotKey` and `selectionHotKey` into the draft itself.
     return draft;
+  }
+
+  /**
+   * What `save_settings` receives. The Translate tab owns the last used
+   * languages, style, tone and view; the copies in this form go stale as soon
+   * as the user changes them there, and sending them would revert the choice.
+   */
+  function settingsPayload(settings) {
+    const payload = cloneSettings(settings);
+    ["lastStyle", "lastTone", "lastSourceCode", "lastTargetCode", "resultView"].forEach((name) => {
+      delete payload[name];
+    });
+    return payload;
   }
 
   async function saveSettings() {
     const settings = collectSettings();
     if (!settings.model) {
+      selectSettingsTab("model");
       els.modelInput.focus();
-      showToast(tr("Choose a model in Settings."));
+      showSettingsError(tr("Choose a model in Settings."));
+      return;
+    }
+    if (KEYS.sameCombo(settings.hotKey, settings.selectionHotKey)) {
+      selectSettingsTab("hotkeys");
+      showSettingsError(tr("This shortcut is already used for the other action."));
       return;
     }
     const language = settings.interfaceLanguage;
     const previousLanguage = state.settings.interfaceLanguage;
     try {
       // Exactly one save with the final object; Connect/Load are reverted by
-      // Cancel when the user backs out.
-      await invoke("save_settings", { settings: settings });
+      // Cancel when the user backs out. A shortcut the system refuses rejects
+      // the call and leaves the previous settings in force.
+      await invoke("save_settings", { settings: settingsPayload(settings) });
       // Keep the controller's i18n state in step even when save_settings does
       // not reload the catalogue itself.
       if (language && language !== previousLanguage) {
@@ -2921,7 +3065,7 @@
       showToast(tr("Saved"));
       scheduleRefresh(40);
     } catch (error) {
-      showToast(errorText(error));
+      showSettingsError(errorText(error));
     }
   }
 
@@ -2930,7 +3074,9 @@
     try {
       // The contract exposes no per-request connection probe, so the draft is
       // persisted before probing. See ui/README.md.
-      await invoke("save_settings", { settings: settings });
+      await invoke("save_settings", { settings: settingsPayload(settings) });
+      local.settingsApplied = true;
+      showSettingsError("");
       await invoke("connect_and_load_models");
       scheduleRefresh(60);
       pollState(
@@ -2939,19 +3085,21 @@
         4000
       );
     } catch (error) {
-      showToast(errorText(error));
+      showSettingsError(errorText(error));
     }
   }
 
   async function loadFallbackModels() {
     const settings = collectSettings();
     try {
-      await invoke("save_settings", { settings: settings });
+      await invoke("save_settings", { settings: settingsPayload(settings) });
+      local.settingsApplied = true;
+      showSettingsError("");
       await invoke("load_fallback_models");
       scheduleRefresh(60);
       pollState(() => state.fallbackModelsLoading, 20000, 4000);
     } catch (error) {
-      showToast(errorText(error));
+      showSettingsError(errorText(error));
     }
   }
 
@@ -2959,6 +3107,7 @@
 
   function startCapture(which) {
     if (!local.settingsDraft) return;
+    stopCapture();
     local.capture = which;
     const field = which === "standard" ? els.hotkeyStandard : els.hotkeySelection;
     field.classList.add("is-capturing");
@@ -2980,44 +3129,48 @@
     hideHotkeyError();
   }
 
+  function showHotkeyError(message) {
+    els.hotkeyError.hidden = false;
+    els.hotkeyError.textContent = message;
+  }
+
   function hideHotkeyError() {
     els.hotkeyError.hidden = true;
     els.hotkeyError.textContent = "";
   }
 
   function captureKeydown(event) {
-    if (!local.capture) return;
+    const draft = local.settingsDraft;
+    if (!local.capture || !draft) return;
+    const combo = KEYS.comboFromEvent(event);
+    const modified = combo.ctrl || combo.alt || combo.meta;
+    // Plain Tab leaves the field, which ends the recording.
+    if (event.key === "Tab" && !modified) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.key === "Escape") {
       stopCapture();
       return;
     }
-    if (["Control", "Shift", "Alt", "Meta", "CapsLock"].includes(event.key)) return;
-    const combo = {
-      key: String(event.key).toLowerCase(),
-      ctrl: event.ctrlKey,
-      alt: event.altKey,
-      shift: event.shiftKey,
-      meta: event.metaKey,
-    };
-    if (!comboIsValid(combo)) {
-      els.hotkeyError.hidden = false;
-      els.hotkeyError.textContent = tr(
-        "At least one modifier is required — Ctrl, Alt or ⌘. Press Esc to cancel."
-      );
+    if (["Control", "Shift", "Alt", "AltGraph", "Meta", "CapsLock"].includes(event.key)) return;
+    if (!combo.key) {
+      showHotkeyError(tr("This key cannot be used in a shortcut. Press Esc to cancel."));
       return;
     }
-    const draft = local.settingsDraft;
-    if (local.capture === "standard") draft.hotKey = combo;
+    if (!KEYS.comboIsValid(combo)) {
+      showHotkeyError(tr("At least one modifier is required — Ctrl or Alt. Press Esc to cancel."));
+      return;
+    }
+    const standard = local.capture === "standard";
+    if (KEYS.sameCombo(combo, standard ? draft.selectionHotKey : draft.hotKey)) {
+      showHotkeyError(tr("This shortcut is already used for the other action."));
+      return;
+    }
+    if (standard) draft.hotKey = combo;
     else draft.selectionHotKey = combo;
-    const field = local.capture === "standard" ? els.hotkeyStandard : els.hotkeySelection;
-    field.dataset.combo = JSON.stringify(combo);
-    field.textContent = comboDisplay(combo);
-    local.capture = null;
-    field.classList.remove("is-capturing");
-    document.removeEventListener("keydown", captureKeydown, true);
-    hideHotkeyError();
+    // Repaints the field from the draft.
+    stopCapture();
+    showSettingsError("");
   }
 
   /* --------------------------------------------------------------- catalogue */
@@ -3152,7 +3305,7 @@
       local.catalogServerModels = (Array.isArray(models) ? models : []).map(String).filter(Boolean);
       if (!local.catalogServerModels.length) showToast(tr("The server returned no models."));
     } catch (error) {
-      showToast(errorText(error));
+      showError(error);
     } finally {
       local.catalogFetching = false;
       els.catalogFetch.disabled = false;
@@ -3169,6 +3322,7 @@
       // any id and saves immediately.
       if (entry) await invoke("apply_catalog_entry", { modelId: modelId });
       else await invoke("apply_model", { modelId: modelId });
+      local.settingsApplied = true;
       if (els.settingsDialog.open && local.settingsDraft) {
         const draft = local.settingsDraft;
         draft.model = modelId;
@@ -3192,28 +3346,48 @@
       els.catalogDialog.close();
       scheduleRefresh(80);
     } catch (error) {
-      showToast(errorText(error));
+      showError(error);
     }
   }
 
   /* --------------------------------------------------------------- history */
 
-  function confirmClearHistory() {
-    if (!els.confirmDialog.open) {
-      els.confirmDialog.showModal();
-      dialogStackPush(els.confirmDialog);
-      syncModalState();
-    }
+  let confirmAnswer = null;
+
+  /** In-app question; resolves to true only when the user agrees. */
+  function askConfirm(options) {
+    if (els.confirmDialog.open) return Promise.resolve(false);
+    els.confirmTitle.textContent = tr(options.title);
+    els.confirmText.textContent = tr(options.text);
+    els.confirmOk.textContent = tr(options.ok);
+    els.confirmDialog.showModal();
+    dialogStackPush(els.confirmDialog);
+    syncModalState();
+    return new Promise((resolve) => {
+      confirmAnswer = resolve;
+    });
+  }
+
+  function answerConfirm(agreed) {
+    const resolve = confirmAnswer;
+    confirmAnswer = null;
+    if (els.confirmDialog.open) els.confirmDialog.close();
+    if (resolve) resolve(agreed);
   }
 
   async function clearHistory() {
-    els.confirmDialog.close();
+    const agreed = await askConfirm({
+      title: "Clear history?",
+      text: "All saved translations will be deleted permanently.",
+      ok: "Clear",
+    });
+    if (!agreed) return;
     try {
       await invoke("history_clear");
       local.historyResults = null;
-      scheduleRefresh(40);
+      void refreshHistoryList();
     } catch (error) {
-      showToast(errorText(error));
+      showError(error);
     }
   }
 
@@ -3231,7 +3405,7 @@
           renderHistory();
         }
       } catch (error) {
-        // Fall back to the local substring filter; state.history is present.
+        // Fall back to the local substring filter over local.history.
       }
     }, 140);
   }
@@ -3250,11 +3424,11 @@
     try {
       const list = await invoke("history_list");
       if (Array.isArray(list)) {
-        state.history = normalizeHistory(list);
+        local.history = normalizeHistory(list);
         renderHistory();
       }
     } catch (error) {
-      /* get_state still carries the history list. */
+      /* Keep the entries already shown; historyError explains a failure. */
     }
   }
 
@@ -3262,6 +3436,7 @@
     // A snapshot already in flight may still contain the previous result.
     if (local.firstStateLoaded) refreshSequence += 1;
     state.errorMessage = null;
+    state.incomplete = false;
     state.completed = 0;
     state.total = 0;
     state.translatedText = "";
@@ -3279,20 +3454,48 @@
     resetTranslationResult();
     state.isTranslating = true;
     renderTranslate();
-    send("translate_text", { force: force !== false });
+    flushSource().then(() => send("translate_text", { force: force !== false }));
     pollState(() => state.isTranslating, 180000, 2000);
+  }
+
+  /**
+   * Hand text still waiting in the debounce to the backend.
+   *
+   * Without this, Ctrl+Enter or a swap right after typing runs on the previous
+   * text, and the late text then cancels the translation.
+   */
+  function flushSource() {
+    return Promise.resolve(local.sendSourceDebounced && local.sendSourceDebounced.flush());
+  }
+
+  function swapLanguages() {
+    flushSource().then(() => send("swap_languages"));
+  }
+
+  /** Run a copy command; "Copied" appears only when the clipboard took it. */
+  async function copyWith(name, args, onCopied) {
+    try {
+      await invoke(name, args);
+    } catch (error) {
+      showError(error);
+      return;
+    }
+    onCopied();
+  }
+
+  function copyPlainText(text) {
+    if (!text) return;
+    void copyWith("copy_text", { text: text }, () => showToast(tr("Copied")));
   }
 
   function copyTranslation() {
     if (!state.translatedText || state.isTranslating) return;
-    send("copy_translation");
-    showCopyFeedback("translation");
+    void copyWith("copy_translation", {}, () => showCopyFeedback("translation"));
   }
 
   function copySourceText() {
     if (!state.sourceText) return;
-    send("copy_source");
-    showCopyFeedback("source");
+    void flushSource().then(() => copyWith("copy_source", {}, () => showCopyFeedback("source")));
   }
 
   function showCopyFeedback(kind) {
@@ -3424,11 +3627,11 @@
     invoke("pick_file")
       .then((value) => {
         const path = unwrapPath(value);
-        if (path) selectFile(path);
+        if (path) void selectFile(path);
         else showToast(tr("No file was chosen."));
       })
       .catch((error) => {
-        showToast(errorText(error));
+        showError(error);
       });
   }
 
@@ -3460,13 +3663,33 @@
     startFileTranslation(job.path, local.fileJobTarget || local.fileTarget);
   }
 
-  function selectFile(path) {
+  /** Ask before a running job or an unsaved result is thrown away. */
+  async function mayDropFileJob() {
+    const job = state.fileJob;
+    const running = !!job && RUNNING_FILE_STATES.includes(job.state);
+    const unsaved = !!job && !!job.output && !job.savedPath;
+    if (!running && !unsaved) return true;
+    return askConfirm({
+      title: "Discard the current file?",
+      text: "Your unsaved result will be lost and a running translation will stop.",
+      ok: "Discard",
+    });
+  }
+
+  async function clearFile() {
+    if (await mayDropFileJob()) send("clear_file_job");
+  }
+
+  async function selectFile(path) {
+    selectTab("files");
+    if (!(await mayDropFileJob())) return;
     local.fileSource = "auto";
     send("select_file", { path: path }).then(() => scheduleRefresh(60));
   }
 
   function handleDroppedPath(path) {
-    if (path) selectFile(path);
+    // Behind a modal dialog the page is inert, for a dropped file as well.
+    if (path && !topDialog()) void selectFile(path);
   }
 
   async function saveTranslatedFile() {
@@ -3477,7 +3700,7 @@
     try {
       destination = unwrapPath(await invoke("pick_save_path", { suggestedName: suggested }));
     } catch (error) {
-      showToast(errorText(error));
+      showError(error);
       return;
     }
     if (!destination) return;
@@ -3517,16 +3740,9 @@
       state.write.output ||
       state.write.error
     );
-    if (active) {
-      local.writeStale = true;
-      local.writePending = false;
-      local.writeSawRunning = false;
-      local.writeBusy = false;
-      state.write.running = false;
-      if (!local.writeCancelSent) {
-        local.writeCancelSent = true;
-        send("cancel_write");
-      }
+    if (active && local.writeAccept) {
+      dropWriteRun();
+      send("cancel_write");
     }
     if (options && options.focus) {
       try {
@@ -3538,21 +3754,30 @@
     renderWrite();
   }
 
+  /** Hide the current rewrite and ignore whatever its run still reports. */
+  function dropWriteRun() {
+    local.writeStale = true;
+    local.writeAccept = false;
+    local.writeBusy = false;
+    state.write.running = false;
+    clearTimeout(local.writeBusyTimer);
+  }
+
   function improveText() {
     if (!local.writeText.trim() || state.write.running || local.writeBusy) return;
     local.writeBusy = true;
     local.writeBusyAt = Date.now();
-    local.writePending = true;
-    local.writeSubmittedAt = Date.now();
-    local.writeSawRunning = false;
-    local.writeCancelSent = false;
+    local.writeStale = true;
+    local.writeAccept = false;
     local.writeView = local.writeView || "preview";
     // `null` means "detect the draft's language"; only an explicit pick sends a
     // code, so a Ukrainian draft is never rewritten in English.
     const targetCode = local.writeTargetChosen ? local.writeTarget || null : null;
-    send("write_text", {
-      text: local.writeText,
-      targetCode: targetCode,
+    const text = local.writeText;
+    send("write_text", { text: text, targetCode: targetCode }).then(() => {
+      // A snapshot taken from now on belongs to this run, even when its start
+      // event was lost.
+      if (local.writeBusy && local.writeText === text) local.writeAccept = true;
     });
     pollState(() => local.writeBusy || state.write.running, 180000, 2000);
     clearTimeout(local.writeBusyTimer);
@@ -3566,22 +3791,13 @@
   }
 
   function cancelWrite() {
-    local.writeBusy = false;
-    local.writeStale = true;
-    local.writePending = false;
-    local.writeSawRunning = false;
-    local.writeCancelSent = true;
-    clearTimeout(local.writeBusyTimer);
+    dropWriteRun();
     send("cancel_write");
-    state.write.running = false;
     renderWrite();
   }
 
   function copyWriteOutput() {
-    const output = writeOutput();
-    if (!output) return;
-    send("copy_text", { text: output });
-    showToast(tr("Copied"));
+    copyPlainText(writeOutput());
   }
 
   function newTranslation() {
@@ -3628,12 +3844,16 @@
     send("open_url", { url: url });
   }
 
-  function showToast(message) {
+  function showError(error) {
+    showToast(errorText(error), true);
+  }
+
+  function showToast(message, failed) {
     if (!message) return;
     const id = ++toastSequence;
     const node = el("div", "toast");
     node.dataset.toast = String(id);
-    node.append(icon("check"), el("span", null, message));
+    node.append(icon(failed ? "warning" : "check"), el("span", null, message));
     els.toastRegion.append(node);
     while (els.toastRegion.children.length > 3) {
       els.toastRegion.firstElementChild.remove();
@@ -3641,7 +3861,7 @@
     setTimeout(() => {
       node.classList.add("is-leaving");
       setTimeout(() => node.remove(), 200);
-    }, 2600);
+    }, failed ? 6000 : 2600);
   }
 
   /* ----------------------------------------------------------------- events */
@@ -3687,33 +3907,21 @@
       applyState(raw);
     } catch (error) {
       // Keep the last good snapshot; surface the reason once.
-      showToast(errorText(error));
+      showError(error);
     }
   }
 
   /**
-   * Adopt a WriteState snapshot without letting a cancelled request resurrect
-   * text for an older draft. `writeStale` is set on every edit; a changed
-   * output, or the end of a request we dispatched, clears it.
+   * Adopt a WriteState without letting a cancelled run resurrect text for an
+   * older draft. A run starts by reporting an empty output; until then every
+   * event still belongs to the run before it.
    */
-  function adoptWrite(next, previousWrite) {
-    const previous = previousWrite || state.write;
-    if (next.running) local.writeSawRunning = true;
-    let fresh = false;
-    if (next.output && next.output !== previous.output) fresh = true;
-    if (
-      local.writePending &&
-      !next.running &&
-      local.writeSawRunning &&
-      Date.now() - local.writeSubmittedAt > 400
-    ) {
-      fresh = true;
+  function adoptWrite(next, previous) {
+    if (!local.writeAccept && local.writeBusy && next.running && !next.output) {
+      local.writeAccept = true;
     }
-    if (fresh) {
-      local.writeStale = false;
-      local.writePending = false;
-      local.writeSawRunning = false;
-    }
+    if (!local.writeAccept) return previous;
+    if (next.running || next.output || next.error) local.writeStale = false;
     return next;
   }
 
@@ -3723,7 +3931,7 @@
     next.write = adoptWrite(next.write, previous.write);
     state = next;
 
-    if (local.writeBusy) {
+    if (local.writeBusy && local.writeAccept) {
       if (state.write.running) {
         // The controller accepted the job; keep the busy affordance.
       } else if (state.write.output || state.write.error) {
@@ -3813,6 +4021,7 @@
         if (value !== undefined && value !== null) state.translatedText = String(value);
         state.isTranslating = false;
         state.errorMessage = null;
+        state.incomplete = false;
         renderTranslate();
         return;
       case "translationpartial":
@@ -3835,6 +4044,7 @@
           return;
         }
         applyProgrammaticSourceText(next);
+        yieldDialogs();
         return;
       }
       case "languages": {
@@ -3853,11 +4063,16 @@
       case "error":
       case "translationfailed":
         if (type === "translationfailed") {
-          resetTranslationResult();
+          // The text received so far stays readable and copyable.
+          if (local.firstStateLoaded) refreshSequence += 1;
           state.isTranslating = false;
+          state.incomplete = !!state.translatedText;
         }
         state.errorMessage = value !== undefined && value !== null ? String(value) : null;
         renderTranslate();
+        renderStatusBar();
+        // The pane is out of sight behind a dialog.
+        if (state.errorMessage && type === "error" && topDialog()) showError(state.errorMessage);
         return;
       case "backendstatus":
         state.backendStatus = value !== undefined && value !== null ? String(value) : "unknown";
@@ -3938,6 +4153,7 @@
       case "tab":
         state.tab = value !== undefined && value !== null ? String(value) : state.tab;
         renderTabs();
+        renderStatusBar();
         return;
       case "loginitem":
         state.loginItemStatus =
@@ -3950,6 +4166,7 @@
         return;
       case "history":
         local.historyResults = null;
+        void refreshHistoryList();
         scheduleRefresh(30);
         return;
       case "filejob":
@@ -3957,11 +4174,17 @@
         // clear or retry can race the 5 s poll); the event is newer, so do not
         // let that snapshot resurrect a cleared card or the failed job.
         if (local.firstStateLoaded) refreshSequence += 1;
-        state.fileJob = normalizeFileJob(value);
+        {
+          const saved = state.fileJob && state.fileJob.savedPath;
+          state.fileJob = normalizeFileJob(value);
+          const job = state.fileJob;
+          if (job && job.savedPath && job.savedPath !== saved) showToast(tr("Saved"));
+        }
         renderFiles();
         return;
       case "copyfeedback":
-        showCopyFeedback("translation");
+        // `copyWith` reports the outcome of the command itself; the event does
+        // not say whether the source, the translation or a file was meant.
         return;
       case "metrics": {
         const payload = value && typeof value === "object" ? value : event;
@@ -3993,7 +4216,7 @@
         // AppEvent::Write — a newtype of WriteState, merged next to `type`.
         if (value && typeof value === "object") {
           state.write = adoptWrite(normalizeWrite(value), state.write);
-          if (!state.write.running) local.writeBusy = false;
+          if (local.writeAccept && !state.write.running) local.writeBusy = false;
           renderWrite();
         } else {
           scheduleRefresh(40);
@@ -4040,6 +4263,8 @@
       if (!item) return;
       const command = item.getAttribute("data-command");
       toggleMenu(false);
+      // The item is gone; a dialog opened next returns the focus here.
+      els.moreBtn.focus();
       if (command === "open_settings") openSettings("model");
       else if (command === "check_connection") {
         send("check_connection");
@@ -4056,6 +4281,25 @@
         newTranslation();
       }
     });
+    els.moreMenu.addEventListener("keydown", (event) => {
+      const items = Array.from(els.moreMenu.querySelectorAll("[data-command]"));
+      const index = items.indexOf(document.activeElement);
+      let next = index;
+      if (event.key === "ArrowDown") next = (index + 1) % items.length;
+      else if (event.key === "ArrowUp") next = (index - 1 + items.length) % items.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = items.length - 1;
+      else {
+        // Tab moves on from the button, as if the menu had never been there.
+        if (event.key === "Tab") {
+          els.moreBtn.focus();
+          toggleMenu(false);
+        }
+        return;
+      }
+      event.preventDefault();
+      items[next].focus();
+    });
     els.settingsBtn.addEventListener("click", () => openSettings("model"));
     els.connCapsule.addEventListener("click", () => openSettings("model"));
 
@@ -4070,7 +4314,7 @@
       syncLanguageButton(els.targetLang);
       send("set_target_language", { code: state.targetLanguage });
     });
-    els.swapBtn.addEventListener("click", () => send("swap_languages"));
+    els.swapBtn.addEventListener("click", swapLanguages);
     els.styleChips.addEventListener("click", (event) => {
       const button = closest(event.target, "[data-style]");
       if (!button) return;
@@ -4110,7 +4354,7 @@
 
     const sourceInput = debounce(() => {
       local.sentSource = state.sourceText;
-      send("set_source_text", { text: state.sourceText });
+      return send("set_source_text", { text: state.sourceText });
     }, 90);
     local.sendSourceDebounced = sourceInput;
     els.sourceInput.addEventListener("input", () => {
@@ -4181,7 +4425,7 @@
       const path = file.path || file.name;
       handleDroppedPath(path);
     });
-    els.removeFileBtn.addEventListener("click", () => send("clear_file_job"));
+    els.removeFileBtn.addEventListener("click", clearFile);
     els.fileSource.addEventListener("change", () => {
       local.fileSource = els.fileSource.value;
     });
@@ -4199,7 +4443,7 @@
     });
     els.saveFileBtn.addEventListener("click", saveTranslatedFile);
     els.showFolderBtn.addEventListener("click", revealFile);
-    els.anotherFileBtn.addEventListener("click", () => send("clear_file_job"));
+    els.anotherFileBtn.addEventListener("click", clearFile);
 
     // Write ---------------------------------------------------------------
     els.writeInput.addEventListener("input", () => {
@@ -4215,16 +4459,7 @@
     els.cancelWriteBtn.addEventListener("click", cancelWrite);
     els.copyWriteBtn.addEventListener("click", copyWriteOutput);
     els.clearWriteBtn.addEventListener("click", () => {
-      local.writeText = "";
-      els.writeInput.value = "";
-      local.writeBusy = false;
-      local.writePending = false;
-      local.writeStale = true;
-      if (state.write.running || state.write.output || state.write.error) {
-        send("cancel_write");
-      }
-      state.write.running = false;
-      renderWrite();
+      setWriteDraft("", { focus: true });
     });
     els.writeViewSwitch.addEventListener("click", (event) => {
       const button = closest(event.target, "[data-view]");
@@ -4241,9 +4476,9 @@
       local.historyQuery = els.historySearch.value;
       searchHistoryDebounced();
     });
-    els.historyClearBtn.addEventListener("click", confirmClearHistory);
-    els.confirmCancel.addEventListener("click", () => els.confirmDialog.close());
-    els.confirmOk.addEventListener("click", clearHistory);
+    els.historyClearBtn.addEventListener("click", clearHistory);
+    els.confirmCancel.addEventListener("click", () => answerConfirm(false));
+    els.confirmOk.addEventListener("click", () => answerConfirm(true));
     els.historyList.addEventListener("click", (event) => {
       const row = closest(event.target, ".history-row");
       if (!row) return;
@@ -4257,13 +4492,10 @@
           scheduleRefresh(60);
         });
       } else if (action === "copy") {
-        const entry = state.history.find((item) => item.id === id);
-        if (entry) {
-          send("copy_text", { text: entry.translatedText });
-          showToast(tr("Copied"));
-        }
+        const entry = historyVisibleEntries().find((item) => item.id === id);
+        if (entry) copyPlainText(entry.translatedText);
       } else if (action === "delete") {
-        send("history_delete", { id: id }).then(() => scheduleRefresh(50));
+        send("history_delete", { id: id }).then(refreshHistoryList);
       }
     });
 
@@ -4278,7 +4510,9 @@
       dialog.addEventListener("close", () => {
         if (dialog.open) return;
         dialogStackRemove(dialog);
+        if (dialog === els.confirmDialog) answerConfirm(false);
         if (dialog === els.settingsDialog) {
+          stopCapture();
           local.settingsDraft = null;
           local.settingsSnapshot = null;
         }
@@ -4291,9 +4525,15 @@
         event.preventDefault();
         if (dialog === topDialog()) closeTopDialog();
       });
+      // Selecting text and letting go outside also ends in a click on the
+      // dialog; only a press that began outside means "close".
+      let pressedOutside = false;
+      dialog.addEventListener("pointerdown", (event) => {
+        pressedOutside = event.target === dialog;
+      });
       dialog.addEventListener("click", (event) => {
-        if (event.target !== dialog) return;
-        if (dialog === els.settingsDialog) void cancelSettings();
+        if (event.target !== dialog || !pressedOutside) return;
+        if (dialog === els.settingsDialog) void requestCloseSettings();
         else dialog.close();
       });
     });
@@ -4312,54 +4552,39 @@
         if (local.menuOpen) {
           toggleMenu(false);
           els.moreBtn.focus();
+        } else if (state.tab === "translate" && state.isTranslating) {
+          event.preventDefault();
+          send("cancel");
+        } else if (state.tab === "write" && (state.write.running || local.writeBusy)) {
+          event.preventDefault();
+          cancelWrite();
         }
         return;
       }
       // Never act on the page behind a modal dialog.
       if (topDialog()) return;
-      const mod = event.ctrlKey || event.metaKey;
-      if (!mod) return;
-      const key = event.key;
-      const lower = key.toLowerCase();
-      const inField = isTextField(event.target);
-      if (!event.shiftKey && key === "Enter") {
-        event.preventDefault();
+      const shortcut = KEYS.appShortcut(event);
+      if (!shortcut) return;
+      event.preventDefault();
+      if (shortcut === "run") {
         if (state.tab === "translate") translateNow(true);
         else if (state.tab === "write") improveText();
-        return;
-      }
-      if (!event.shiftKey && lower === "n" && !event.altKey) {
-        event.preventDefault();
-        if (!inField) newTranslation();
-        return;
-      }
-      if (!event.shiftKey && lower === "o" && !event.altKey) {
-        event.preventDefault();
-        if (!inField) {
-          selectTab("files");
-          pickFile();
-        }
-        return;
-      }
-      if (!event.shiftKey && lower === "s" && !event.altKey) {
-        event.preventDefault();
+      } else if (shortcut === "new") {
+        // Another field keeps its text and focus; the source editor is what
+        // this shortcut is about.
+        if (!isTextField(event.target) || event.target === els.sourceInput) newTranslation();
+      } else if (shortcut === "open") {
+        selectTab("files");
+        pickFile();
+      } else if (shortcut === "save") {
         const job = state.fileJob;
-        if (job && job.state === "done" && job.output) saveTranslatedFile();
-        return;
-      }
-      if (!event.shiftKey && !event.altKey && (key === "," || event.code === "Comma")) {
-        event.preventDefault();
+        if (job && job.output) saveTranslatedFile();
+      } else if (shortcut === "settings") {
         openSettings("model");
-        return;
-      }
-      if (event.shiftKey && lower === "c") {
-        event.preventDefault();
+      } else if (shortcut === "copyTranslation") {
         copyTranslation();
-        return;
-      }
-      if (event.shiftKey && lower === "s") {
-        event.preventDefault();
-        send("swap_languages");
+      } else if (shortcut === "swap") {
+        swapLanguages();
       }
     });
   }
@@ -4379,6 +4604,7 @@
     if (local.menuOpen) renderMoreMenu();
     els.moreMenu.hidden = !local.menuOpen;
     els.moreBtn.setAttribute("aria-expanded", local.menuOpen ? "true" : "false");
+    if (local.menuOpen) els.moreMenu.querySelector("[data-command]").focus();
   }
 
   /** The More menu reflects the hot keys from the current settings snapshot. */
@@ -4426,9 +4652,10 @@
       selectSettingsTab(buttons[next].getAttribute("data-settings-tab"));
     });
     els.settingsCancel.addEventListener("click", () => {
-      void cancelSettings();
+      void requestCloseSettings();
     });
     els.settingsSave.addEventListener("click", saveSettings);
+    els.settingsDialog.addEventListener("input", () => showSettingsError(""));
     els.updateCheckToggle.addEventListener("change", () => void changeUpdatePreference());
     els.updateInstallToggle.addEventListener("change", () => void changeUpdatePreference());
     els.updateAction.addEventListener("click", () => {
@@ -4468,9 +4695,7 @@
     });
     els.installCopyBtn.addEventListener("click", () => {
       const command = els.installCommand.textContent || "";
-      if (!command) return;
-      send("copy_text", { text: command });
-      showToast(tr("Copied"));
+      copyPlainText(command);
     });
     els.revealKeyBtn.addEventListener("click", () => {
       const revealed = els.apiKeyInput.type === "text";
@@ -4595,16 +4820,18 @@
 
     els.hotkeyStandard.addEventListener("click", () => startCapture("standard"));
     els.hotkeySelection.addEventListener("click", () => startCapture("selection"));
+    // Also fires when the whole window loses the focus.
+    [els.hotkeyStandard, els.hotkeySelection].forEach((field) => {
+      field.addEventListener("blur", stopCapture);
+    });
     els.resetHotkey.addEventListener("click", () => {
       if (!local.settingsDraft) return;
       local.settingsDraft.hotKey = { key: "t", ctrl: true, alt: true, shift: false, meta: false };
-      els.hotkeyStandard.dataset.combo = JSON.stringify(local.settingsDraft.hotKey);
       els.hotkeyStandard.textContent = comboDisplay(local.settingsDraft.hotKey);
     });
     els.resetSelectionHotkey.addEventListener("click", () => {
       if (!local.settingsDraft) return;
-      local.settingsDraft.selectionHotKey = { key: "c", ctrl: true, alt: true, shift: false, meta: false };
-      els.hotkeySelection.dataset.combo = JSON.stringify(local.settingsDraft.selectionHotKey);
+      local.settingsDraft.selectionHotKey = { key: "d", ctrl: true, alt: true, shift: false, meta: false };
       els.hotkeySelection.textContent = comboDisplay(local.settingsDraft.selectionHotKey);
     });
 
@@ -4631,8 +4858,7 @@
     els.catalogBody.addEventListener("click", (event) => {
       const copy = closest(event.target, "[data-copy-command]");
       if (copy) {
-        send("copy_text", { text: copy.getAttribute("data-copy-command") });
-        showToast(tr("Copied"));
+        copyPlainText(copy.getAttribute("data-copy-command"));
         return;
       }
       const use = closest(event.target, "[data-use-model]");
@@ -4716,6 +4942,7 @@
       .listen("tauri://drag-drop", (event) => {
         const payload = event && event.payload ? event.payload : {};
         const paths = Array.isArray(payload.paths) ? payload.paths : [];
+        els.dropZone.classList.remove("is-dragover");
         if (paths.length) handleDroppedPath(paths[0]);
       })
       .catch(() => {});
@@ -4785,9 +5012,10 @@
     try {
       await loadState();
     } catch (error) {
-      showToast(errorText(error));
+      showError(error);
     }
     await refreshCatalogue();
+    void refreshHistoryList();
     void initializeUpdater();
     void ensureCatalogEntries();
     // WriteState has no `text` field (the draft lives only in the webview), so

@@ -7,6 +7,8 @@ use ofm_config::BackendConfig;
 use ofm_i18n::Language;
 use ofm_text::{TranslationStyle, TranslationTone};
 
+use crate::error::TranslationError;
+
 /// Cancellation flag polled between chunks and between blocks.
 ///
 /// The desktop app owns one flag per job and sets it from the UI thread; the
@@ -66,4 +68,7 @@ pub struct TranslationOutput {
     pub duration_ms: Option<u64>,
     /// True when the job succeeded on the fallback configuration.
     pub used_fallback: bool,
+    /// Why the job stopped early. `text` then holds the blocks finished before
+    /// the failure, followed by the rest in the source language.
+    pub interrupted_by: Option<TranslationError>,
 }
