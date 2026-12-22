@@ -78,6 +78,11 @@ struct SafariTranslationBridge: @unchecked Sendable {
         // ask the other one once, but do not move the whole page to it.
         // Непридатна відповідь на один фрагмент не означає, що сервіс не працює.
         var rejectedByModel = false
+        func stay() -> Bool {
+            // The page still leaves a primary that does not answer at all.
+            // Сторінка все одно залишає основний сервіс, який зовсім не відповідає.
+            routeErrors[false].map { $0 != "translation" } ?? startWithFallback
+        }
         for useFallback in routes {
             if rejectedByModel, routeErrors[useFallback] != nil { continue }
             if Task.isCancelled { return ["error": "cancelled"] }
@@ -93,7 +98,7 @@ struct SafariTranslationBridge: @unchecked Sendable {
                     if runs.count > 1 { return try await service.translateWebpageRuns(runs, target: target, config: request) }
                     return [try await translated(text, target: target, config: request).text]
                 }
-                let sticky = rejectedByModel ? startWithFallback : useFallback
+                let sticky = rejectedByModel ? stay() : useFallback
                 return ["text": translatedRuns.joined(), "runs": translatedRuns, "local": false, "usingFallback": sticky,
                         "fallbackRequests": sticky ? count : 0,
                         "provider": useFallback ? fallbackTitle : configuration.provider.title]
@@ -108,7 +113,9 @@ struct SafariTranslationBridge: @unchecked Sendable {
                 }
             }
         }
-        var result: [String: Any] = ["error": Self.errorCode(for: lastError)]
+        // One fragment without a translation must not stop the page.
+        // Один фрагмент без перекладу не має зупиняти сторінку.
+        var result: [String: Any] = ["error": rejectedByModel ? "translation" : Self.errorCode(for: lastError)]
         // Categories and public provider names only; never include response bodies.
         // Лише категорії й відкриті назви сервісів; без тексту їхніх відповідей.
         result["providerErrors"] = [false, true].compactMap { isFallback -> [String: String]? in
@@ -118,7 +125,7 @@ struct SafariTranslationBridge: @unchecked Sendable {
         }
         if let retryAfter { result["retryAfter"] = retryAfter }
         if fallback != nil || message["useFallback"] as? Bool == true {
-            let sticky = rejectedByModel ? startWithFallback : lastUsedFallback
+            let sticky = rejectedByModel ? stay() : lastUsedFallback
             result["usingFallback"] = sticky
             result["fallbackRequests"] = sticky ? count : 0
             result["provider"] = lastUsedFallback ? fallbackTitle : configuration.provider.title

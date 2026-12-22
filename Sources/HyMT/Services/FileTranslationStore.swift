@@ -33,13 +33,17 @@ final class FileTranslationStore: ObservableObject {
     private let service: TranslationService
     private var task: Task<Void, Never>?
     private var isSaved = false
+    private var isStopping = false
     private var partial: PartialResult?
 
     private struct PartialResult {
         let document: OpenedDocument
         let units: [TranslationUnit]
         let target: Language
-        var translated: [String] = []
+        var translated: [Int: String] = [:]
+
+        /// Paragraphs that are not ready stay in the source language.
+        var texts: [String] { units.indices.map { translated[$0] ?? units[$0].text } }
     }
 
     init(service: TranslationService = TranslationService()) {
@@ -71,15 +75,18 @@ final class FileTranslationStore: ObservableObject {
     /// A new file from the panel or a drop: never throws away running work,
     /// and asks before an unsaved translation is lost.
     func replaceFile(with url: URL, language: AppLanguage) {
-        guard !isWorking, !isSaving else { return }
-        if outputURL != nil, !isSaved {
-            let alert = NSAlert()
-            alert.messageText = L10n.t("Discard the unsaved translation?", language)
-            alert.addButton(withTitle: L10n.t("Discard", language))
-            alert.addButton(withTitle: L10n.t("Cancel", language))
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-        }
+        guard !isWorking, !isSaving, mayDiscardOutput(language: language) else { return }
         select(url: url, language: language)
+    }
+
+    /// Asks before an unsaved translation disappears.
+    func mayDiscardOutput(language: AppLanguage) -> Bool {
+        guard outputURL != nil, !isSaved else { return true }
+        let alert = NSAlert()
+        alert.messageText = L10n.t("Discard the unsaved translation?", language)
+        alert.addButton(withTitle: L10n.t("Discard", language))
+        alert.addButton(withTitle: L10n.t("Cancel", language))
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     func select(url: URL, language: AppLanguage) {
@@ -152,23 +159,18 @@ final class FileTranslationStore: ObservableObject {
                 let clock = ContinuousClock()
                 let pending = units.indices.filter { units[$0].needsTranslation }
                 var position = 0
-                var results: [Int: String] = [:]
 
                 @MainActor func finish(_ index: Int, _ text: String, warning: Bool) {
-                    results[index] = text
+                    self.partial?.translated[index] = text
                     self.completed += 1
                     if warning { self.warningCount += 1 }
-                    // The unbroken beginning is what an interrupted job can save.
-                    var ready = self.partial?.translated ?? []
-                    while ready.count < units.count {
-                        let next = ready.count
-                        if !units[next].needsTranslation {
-                            ready.append(units[next].text)
-                        } else if let text = results.removeValue(forKey: next) {
-                            ready.append(text)
-                        } else { break }
-                    }
-                    self.partial?.translated = ready
+                }
+
+                // Groq allows a request every two seconds; Apple needs no wait.
+                @MainActor func waitForGroq() async throws {
+                    guard provider == .groq else { return }
+                    if let nextGroqRequest { try await clock.sleep(until: nextGroqRequest) }
+                    nextGroqRequest = clock.now.advanced(by: .milliseconds(2_200))
                 }
 
                 while position < pending.count {
@@ -179,9 +181,15 @@ final class FileTranslationStore: ObservableObject {
                     let batch = Array(pending[position..<min(position + width, pending.count)])
                     position += batch.count
 
-                    if provider == .groq {
-                        if let nextGroqRequest { try await clock.sleep(until: nextGroqRequest) }
-                        nextGroqRequest = clock.now.advanced(by: .milliseconds(2_200))
+                    if provider == .groq, let index = batch.first {
+                        if let local = try await service.localTranslation(
+                            text: units[index].text, style: style, tone: tone, target: target,
+                            config: primary, sourceLanguage: source
+                        ) {
+                            finish(index, local, warning: false)
+                            continue
+                        }
+                        try await waitForGroq()
                     }
 
                     let current = config
@@ -230,9 +238,7 @@ final class FileTranslationStore: ObservableObject {
                                 config = fallback
                                 provider = fallbackProvider
                             }
-                            if provider == .groq {
-                                nextGroqRequest = clock.now.advanced(by: .milliseconds(2_200))
-                            }
+                            try await waitForGroq()
                             do {
                                 let translation = try await service.translateBlock(
                                     text: units[index].text, style: style, tone: tone, target: target,
@@ -248,10 +254,7 @@ final class FileTranslationStore: ObservableObject {
                     }
                     if let failure { throw failure }
                 }
-                let translatedUnits = zip(units.indices, units).map { index, unit in
-                    let ready = self.partial?.translated ?? []
-                    return index < ready.count ? ready[index] : unit.text
-                }
+                let translatedUnits = self.partial?.texts ?? units.map(\.text)
 
                 if self.total > 0, self.warningCount == self.total {
                     throw TranslationError.degenerateResponse
@@ -295,11 +298,13 @@ final class FileTranslationStore: ObservableObject {
         switch document.kind {
         case .pdf, .docx:
             return document.paragraphs.map {
-                TranslationUnit(text: $0, needsTranslation: !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                TranslationUnit(text: $0, needsTranslation: !TokenRestorer.containsOnlyProtectedText($0))
             }
         case .text, .markdown:
             return DocumentTranslator.textUnits(in: document.text, markdown: document.kind == .markdown)
-                .map { TranslationUnit(text: $0.text, needsTranslation: $0.translate) }
+                .map { TranslationUnit(
+                    text: $0.text, needsTranslation: $0.translate && !TokenRestorer.containsOnlyProtectedText($0.text)
+                ) }
         }
     }
 
@@ -337,10 +342,9 @@ final class FileTranslationStore: ObservableObject {
 
     /// Writes the paragraphs that are ready, the rest stays in the source language.
     private func preparePartialOutput() async {
-        guard let partial, self.completed > self.warningCount,
-              partial.translated.contains(where: { !$0.isEmpty }) else { return }
+        guard let partial, self.completed > self.warningCount else { return }
         self.partial = nil
-        let units = partial.translated + partial.units.dropFirst(partial.translated.count).map(\.text)
+        let units = partial.texts
         guard let output = try? await Self.performFileWork({
             try Self.createOutput(document: partial.document, translatedUnits: units, target: partial.target, incomplete: true)
         }) else { return }
@@ -355,16 +359,18 @@ final class FileTranslationStore: ObservableObject {
 
     /// Stop on the user's request keeps what is already translated.
     func stop(language: AppLanguage) {
-        guard isWorking else { return }
+        guard isWorking, !isStopping else { return }
         guard partial != nil, completed > warningCount else {
             cancel()
             return
         }
         task?.cancel()
         isPreparingOutput = true
+        isStopping = true
         task = Task { [weak self] in
             guard let self else { return }
             await preparePartialOutput()
+            isStopping = false
             guard !Task.isCancelled else { return }
             isPreparingOutput = false
             state = outputURL == nil ? .idle : .failed(L10n.t("Translation stopped.", language))
@@ -450,6 +456,7 @@ final class FileTranslationStore: ObservableObject {
         isPreparingOutput = false
         isIncomplete = false
         isSaved = false
+        isStopping = false
         partial = nil
     }
 }

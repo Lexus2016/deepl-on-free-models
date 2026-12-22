@@ -133,7 +133,7 @@ struct FilesView: View {
                 Spacer()
 
                 Button(L10n.t("Clear", language)) {
-                    store.reset()
+                    if store.mayDiscardOutput(language: language) { store.reset() }
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 12, weight: .medium))
@@ -211,7 +211,7 @@ struct FilesView: View {
             Spacer()
 
             Button {
-                store.reset()
+                if store.mayDiscardOutput(language: language) { store.reset() }
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .semibold))
@@ -335,7 +335,7 @@ struct FilesView: View {
                 .disabled(store.isSaving)
 
                 Button(L10n.t("Translate another file", language)) {
-                    store.reset()
+                    if store.mayDiscardOutput(language: language) { store.reset() }
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 12, weight: .medium))
@@ -356,7 +356,9 @@ struct FilesView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer()
             Button(L10n.t("Retry", language)) {
-                store.translate(settings: app.settings, language: language)
+                if store.mayDiscardOutput(language: language) {
+                    store.translate(settings: app.settings, language: language)
+                }
             }
             .buttonStyle(.plain)
             .font(.system(size: 12, weight: .semibold))

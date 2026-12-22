@@ -72,11 +72,17 @@ struct SourceTextEditor: NSViewRepresentable {
         context.coordinator.text = $text
         textView.onRichPaste = onRichPaste
 
-        if textView.string != text {
+        // While an input method composes, the marked letters are in the editor
+        // but not in the binding; only a change of the text itself counts.
+        let changed = context.coordinator.lastText != text
+        context.coordinator.lastText = text
+        if textView.string != text, changed || !textView.hasMarkedText() {
             let selection = textView.selectedRange()
             // Setting `string` leaves undo steps that point into the old text
             // and ⌘Z then throws. An edit through the text system keeps the
             // history valid, so ⌘Z also brings back a cleared text.
+            context.coordinator.isReplacing = true
+            defer { context.coordinator.isReplacing = false }
             textView.unmarkText()
             textView.breakUndoCoalescing()
             textView.insertText(text, replacementRange: NSRange(location: 0, length: (textView.string as NSString).length))
@@ -116,6 +122,10 @@ struct SourceTextEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
         weak var textView: NSTextView?
+        /// The value of the binding at the last update.
+        var lastText: String
+        /// The binding already holds the text that is being put into the editor.
+        var isReplacing = false
         /// The window's manager would outlive this editor and keep its steps.
         let undoManager = UndoManager()
 
@@ -123,6 +133,7 @@ struct SourceTextEditor: NSViewRepresentable {
 
         init(text: Binding<String>) {
             self.text = text
+            lastText = text.wrappedValue
             super.init()
             // Undoing a programmatic change does not call `textDidChange`, and
             // the next view update would then write the old value back.
@@ -137,8 +148,9 @@ struct SourceTextEditor: NSViewRepresentable {
         }
 
         func textDidChange(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView else { return }
+            guard !isReplacing, let textView = notification.object as? NSTextView else { return }
             if text.wrappedValue != textView.string {
+                lastText = textView.string
                 text.wrappedValue = textView.string
             }
         }

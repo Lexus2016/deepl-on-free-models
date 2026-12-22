@@ -5,7 +5,7 @@ extension Notification.Name {
     static let hotKeyPressedWhileRecording = Notification.Name("ua.admin.hymt.hotKeyPressedWhileRecording")
 }
 
-private var sharedHotKeyManager: HotKeyManager?
+private weak var sharedHotKeyManager: HotKeyManager?
 
 private func hotKeyEventHandler(
     _ nextHandler: EventHandlerCallRef?,
@@ -50,6 +50,8 @@ final class HotKeyManager {
         sharedHotKeyManager = self
     }
 
+    deinit { unregisterAll() }
+
     @discardableResult
     func register(_ combo: KeyCombo, id: UInt32, action: @escaping () -> Void) -> Bool {
         guard combo.isValid else { return false }
@@ -78,6 +80,16 @@ final class HotKeyManager {
         guard status == noErr, let ref else { return false }
         unregister(id: id)
         registrations[id] = Registration(combo: combo, eventID: eventID, reference: ref, action: action)
+        return true
+    }
+
+    func isRegistered(_ id: UInt32) -> Bool { registrations[id] != nil }
+
+    /// Two actions trade their shortcuts without giving them up in between.
+    func exchange(_ first: UInt32, _ second: UInt32) -> Bool {
+        guard let one = registrations[first], let two = registrations[second] else { return false }
+        registrations[first] = Registration(combo: two.combo, eventID: two.eventID, reference: two.reference, action: one.action)
+        registrations[second] = Registration(combo: one.combo, eventID: one.eventID, reference: one.reference, action: two.action)
         return true
     }
 

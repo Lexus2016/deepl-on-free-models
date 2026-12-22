@@ -93,7 +93,7 @@ private final class HistoryDisk: @unchecked Sendable {
             let folder = self.support.appendingPathComponent("DeepL-oFM", isDirectory: true)
             let file = folder.appendingPathComponent("history.json")
             do {
-                if self.entries == nil {
+                load: if self.entries == nil {
                     let legacy = self.support.appendingPathComponent("HyMT/history.json")
                     if FileManager.default.fileExists(atPath: file.path) {
                         let data = try Data(contentsOf: file)
@@ -109,7 +109,12 @@ private final class HistoryDisk: @unchecked Sendable {
                         }
                     } else if FileManager.default.fileExists(atPath: legacy.path) {
                         let data = try Data(contentsOf: legacy)
-                        let history = try JSONDecoder().decode([HistoryEntry].self, from: data)
+                        // The old file stays where it is, so a damaged one can simply be skipped.
+                        guard let history = try? JSONDecoder().decode([HistoryEntry].self, from: data) else {
+                            failed = true
+                            self.entries = []
+                            break load
+                        }
                         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                         try data.write(to: file, options: .atomic)
                         self.entries = history

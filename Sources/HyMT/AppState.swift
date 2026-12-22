@@ -151,6 +151,8 @@ final class AppState: NSObject, ObservableObject {
         let config: BackendConfig
     }
     private var suppressRetranslation = false
+    /// Everything the running request has delivered; the pane shows it a bit later.
+    private var streamedText = ""
     private var didBootstrap = false
     private var didActivateWindow = false
     private var selectionService: SelectionTranslationService?
@@ -575,15 +577,10 @@ extension AppState {
         // Finished lines appear at once, but the rendered preview is rebuilt
         // from scratch each time, so a fast provider must not redraw it constantly.
         var refresh: Task<Void, Never>?
-        func show() {
-            guard currentGeneration == generation else { return }
-            let partial = OutputSanitizer.clean(buffer)
-            // A fallback starts over: keep the longer text of the first provider for now.
-            if partial.count > translatedText.count { translatedText = partial }
-        }
+        streamedText = ""
         defer {
             refresh?.cancel()
-            show()
+            if currentGeneration == generation { showStreamedText() }
         }
         for try await event in stream {
             if Task.isCancelled || currentGeneration != generation {
@@ -594,12 +591,13 @@ extension AppState {
                 localEngine = title
             case .chunk(let piece):
                 buffer += piece
+                streamedText = buffer
                 if refresh == nil {
                     refresh = Task {
                         try? await Task.sleep(for: .milliseconds(150))
                         guard !Task.isCancelled else { return }
                         refresh = nil
-                        show()
+                        if self.currentGeneration == generation { self.showStreamedText() }
                     }
                 }
             case .stats(let tps):
@@ -620,6 +618,12 @@ extension AppState {
             Int(Date().timeIntervalSince(started) * 1000),
             localEngine
         )
+    }
+
+    private func showStreamedText() {
+        let partial = OutputSanitizer.clean(streamedText)
+        // A fallback starts over: keep the longer text of the first provider for now.
+        if partial.count > translatedText.count { translatedText = partial }
     }
 
     private func presentTranslationError(_ error: Error, generation: UUID) {
@@ -658,6 +662,7 @@ extension AppState {
     /// Stop on the user's request: the lines that are ready stay on screen.
     func stopTranslation() {
         guard isTranslating else { return }
+        showStreamedText()
         cancelTranslation()
         translationIncomplete = !translatedText.isEmpty
     }
@@ -746,7 +751,8 @@ extension AppState {
         case .write:
             if !write.isWorking { write.improve(settings: settings, interfaceLanguage: settings.interfaceLanguage) }
         case .files:
-            if files.selectedURL != nil, !files.isWorking, files.state != .finished {
+            if files.selectedURL != nil, !files.isWorking, files.state != .finished,
+               files.mayDiscardOutput(language: settings.interfaceLanguage) {
                 files.translate(settings: settings, language: settings.interfaceLanguage)
             }
         case .history, .settings:
@@ -758,8 +764,10 @@ extension AppState {
         switch tab {
         case .write:
             if !write.resultText.isEmpty { ClipboardWriter.copy(write.resultText) }
-        default:
+        case .translate:
             copyTranslation()
+        case .files, .history, .settings:
+            break
         }
     }
 
@@ -1223,6 +1231,13 @@ extension AppState {
     }
 
     func setHotKey(_ combo: KeyCombo, forSelection: Bool) {
+        let other = forSelection ? settings.hotKey : settings.selectionHotKey
+        if combo.keyCode == other.keyCode, combo.carbonModifiers == other.carbonModifiers, hotKeys.exchange(1, 2) {
+            // The shortcut of the other action was pressed: the two change places.
+            (settings.hotKey, settings.selectionHotKey) = (settings.selectionHotKey, settings.hotKey)
+            registerHotKeys()
+            return
+        }
         guard registerHotKey(combo, forSelection: forSelection) else { return }
         if forSelection {
             settings.selectionHotKey = combo
@@ -1253,11 +1268,13 @@ extension AppState {
         let message = registered
             ? L10n.format("%@ — active", language, display)
             : L10n.format("Could not register %@. The shortcut may be taken.", language, display)
+        // A refused combination leaves the previous one working.
+        let active = registered || hotKeys.isRegistered(forSelection ? 2 : 1)
         if forSelection {
-            selectionHotKeyActive = registered
+            selectionHotKeyActive = active
             selectionHotKeyMessage = message
         } else {
-            hotKeyActive = registered
+            hotKeyActive = active
             hotKeyMessage = message
         }
         return registered

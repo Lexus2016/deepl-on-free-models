@@ -6,10 +6,12 @@ import Foundation
 /// still translated normally.
 enum TokenRestorer {
 
+    // Chinese, Japanese, Korean and Thai text follows an address without a
+    // space and must not be taken for a part of it.
     // The trailing lookahead must allow a sentence period: `Hy-MT2.` at the
     // end of a sentence is the same protected token as `Hy-MT2 ` in the
     // middle. The dot is not part of the token and stays in the translation.
-    private static let pattern = #"(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})|(?:https?://[^\s)\]>"']+)|(?:(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+(?:com|ai|org|io|dev|net|app|co|ua|me|info|biz|xyz|tech|cloud|pro)\b(?:/[^\s)\]]*)?)|(?:`[^`\n]+`)|(?<![A-Za-z0-9._-])[A-Za-z0-9][A-Za-z0-9._-]*\\*/[A-Za-z0-9][A-Za-z0-9._:-]*(?![A-Za-z0-9_-])|(?<![A-Za-z0-9._-])(?=[A-Za-z0-9.-]*\d)[A-Za-z][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)+(?![A-Za-z0-9_-])"#
+    private static let pattern = #"(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})|(?:https?://[^\s)\]>"'\u0E00-\u0E7F\u2E80-\u9FFF\uAC00-\uD7AF\uFF00-\uFFEF]+)|(?:(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+(?:com|ai|org|io|dev|net|app|co|ua|me|info|biz|xyz|tech|cloud|pro)(?![A-Za-z0-9_])(?:/[^\s)\]\u0E00-\u0E7F\u2E80-\u9FFF\uAC00-\uD7AF\uFF00-\uFFEF]*)?)|(?:`[^`\n]+`)|(?<![A-Za-z0-9._-])[A-Za-z0-9][A-Za-z0-9._-]*\\*/[A-Za-z0-9][A-Za-z0-9._:-]*(?![A-Za-z0-9_-])|(?<![A-Za-z0-9._-])(?=[A-Za-z0-9.-]*\d)[A-Za-z][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)+(?![A-Za-z0-9_-])"#
 
     private static let trailingPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?", "…"]
 
@@ -67,6 +69,8 @@ enum TokenRestorer {
             return translated
         }
         let trimmed = translated.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Chinese and Japanese end a sentence with marks of their own.
+        if let last = trimmed.last, "。！？，、；：｡".contains(last) { return trimmed }
         if let lastTranslated = trimmed.last, punctuation.contains(lastTranslated) {
             return String(trimmed.dropLast()) + String(lastSource)
         }

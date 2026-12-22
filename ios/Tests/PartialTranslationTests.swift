@@ -4,8 +4,8 @@ import XCTest
 @MainActor
 final class PartialTranslationTests: XCTestCase {
     private var configuration: IOSTranslationConfiguration {
-        // Apple translates line by line here; an empty model makes every provider request fail.
-        // Apple перекладає рядки по черзі; порожня модель робить кожен запит до сервісу помилкою.
+        // Apple translates paragraph by paragraph here; an empty model makes every provider request fail.
+        // Apple перекладає абзаци по черзі; порожня модель робить кожен запит до сервісу помилкою.
         IOSTranslationConfiguration(provider: .custom, baseURL: "http://127.0.0.1:9/v1", model: "",
             apiKey: "", targetCode: "uk", interfaceLanguage: .en, style: .auto, tone: .standard, preferLocalTranslation: true)
     }
@@ -24,7 +24,7 @@ final class PartialTranslationTests: XCTestCase {
             if text.hasPrefix("Second") { try await Task.sleep(for: .seconds(60)) }
             return "Перший рядок."
         }
-        model.sourceText = "First line here.\nSecond line here."
+        model.sourceText = "First line here.\n\nSecond line here."
         var saved = 0
         model.translate(configuration: configuration, sourceCode: "en") { _, _, _ in saved += 1 }
         try await wait { !model.translatedText.isEmpty }
@@ -51,7 +51,7 @@ final class PartialTranslationTests: XCTestCase {
             if text.hasPrefix("Second") { return nil }
             return "Перший рядок."
         }
-        model.sourceText = "First line here.\nSecond line here."
+        model.sourceText = "First line here.\n\nSecond line here."
         var saved = 0
         model.translate(configuration: configuration, sourceCode: "en") { _, _, _ in saved += 1 }
         try await wait { !model.isTranslating }
@@ -88,7 +88,8 @@ final class PartialTranslationTests: XCTestCase {
     }
 
     func testReplacementDropsOnlyMarkupTheModelAdded() {
-        XCTAssertEqual(IOSMarkdown.faithful("# Заголовок\n\n- **Молоко** та `хліб`", source: "Title\n\nMilk and bread"), "Заголовок\n\nМолоко та хліб")
+        XCTAssertEqual(IOSMarkdown.faithful("# Заголовок\n\n- **Молоко** та `хліб`", source: "Title\n\nMilk and bread"), "Заголовок\n\n- Молоко та хліб")
+        XCTAssertEqual(IOSMarkdown.faithful("3. Stock", source: "3rd floor"), "3. Stock")
         XCTAssertEqual(IOSMarkdown.faithful("1. **Молоко**\n2. Хліб", source: "1. Milk\n2. Bread"), "1. Молоко\n2. Хліб")
         XCTAssertEqual(IOSMarkdown.withEdges(of: "\n  Milk\n\n", "Молоко"), "\n  Молоко\n\n")
     }

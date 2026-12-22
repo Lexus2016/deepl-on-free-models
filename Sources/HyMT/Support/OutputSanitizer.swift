@@ -46,7 +46,8 @@ enum OutputSanitizer {
             options: .regularExpression
         )
         value = value.replacingOccurrences(
-            of: #"[<｜|]\s*$"#,
+            // A lone "|" is the end of a Markdown table row, not a cut token.
+            of: #"(?:<[|｜]?|｜)\s*$"#,
             with: "",
             options: .regularExpression
         )

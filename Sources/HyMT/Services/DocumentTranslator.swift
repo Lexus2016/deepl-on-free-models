@@ -150,31 +150,30 @@ enum DocumentTranslator {
             if let value = String(data: data, encoding: .utf16) { return value }
         }
         // Almost any bytes decode as UTF-16, so without a byte order mark it
-        // needs evidence: zero bytes on one side of the pairs.
-        let sample = data.prefix(4096)
-        let zeros = sample.enumerated().filter { $0.element == 0 }
-        if zeros.count * 5 > sample.count {
-            let odd = zeros.lazy.filter { $0.offset % 2 == 1 }.count
-            if let value = String(data: data, encoding: odd * 2 > zeros.count ? .utf16LittleEndian : .utf16BigEndian) {
-                return value
+        // needs evidence: one byte of nearly every pair is 0 (Latin) or 4 (Cyrillic).
+        let sample = [UInt8](data.prefix(4096))
+        if data.count % 2 == 0, sample.contains(0) {
+            for (offset, encoding) in [(1, String.Encoding.utf16LittleEndian), (0, .utf16BigEndian)] {
+                let half = stride(from: offset, to: sample.count, by: 2).map { sample[$0] }
+                if half.lazy.filter({ $0 == 0 || $0 == 4 }).count * 10 >= half.count * 8,
+                   let value = String(data: data, encoding: encoding) { return value }
             }
         }
         if let value = String(data: data, encoding: .utf8) {
             return value.hasPrefix("\u{FEFF}") ? String(value.dropFirst()) : value
         }
-        // Old Windows files carry no label. Cyrillic letters come as whole
-        // words of high bytes, accented Latin letters stand alone.
-        var high = 0, adjacent = 0, previousHigh = false
-        for byte in data.prefix(65_536) {
-            // і, ї, є, ґ, ё and their capitals sit below the main alphabet.
-            let isHigh = byte >= 0xC0 || [0xA5, 0xA8, 0xAA, 0xAF, 0xB2, 0xB3, 0xB4, 0xB8, 0xBA, 0xBF].contains(byte)
-            if isHigh {
-                high += 1
-                if previousHigh { adjacent += 1 }
-            }
-            previousHigh = isHigh
+        // Old Windows files carry no label. An accented Latin letter stands
+        // next to plain ones ("Größe"), a Cyrillic letter never does.
+        var high = 0, latin = 0
+        let bytes = [UInt8](data.prefix(65_536))
+        func isASCIILetter(_ index: Int) -> Bool {
+            bytes.indices.contains(index) && ((65...90).contains(bytes[index]) || (97...122).contains(bytes[index]))
         }
-        let encodings: [String.Encoding] = adjacent * 2 > high
+        for (index, byte) in bytes.enumerated() where byte >= 0xC0 {
+            high += 1
+            if isASCIILetter(index - 1) || isASCIILetter(index + 1) { latin += 1 }
+        }
+        let encodings: [String.Encoding] = high > 0 && latin * 2 <= high
             ? [.windowsCP1251, .isoLatin1] : [.windowsCP1252, .isoLatin1]
         for encoding in encodings {
             if let value = String(data: data, encoding: encoding) { return value }

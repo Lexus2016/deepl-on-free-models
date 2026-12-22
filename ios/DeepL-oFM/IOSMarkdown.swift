@@ -13,10 +13,6 @@ enum IOSMarkdown {
         ("!\\[[^\\]]*\\]\\([^)]*\\)", ""),
         ("\\[([^\\]]+)\\]\\([^)]*\\)", "$1")
     ]
-    private static let listMarkers: [(pattern: String, replacement: String)] = [
-        ("(?m)^[ \\t]*[-*+][ \\t]+", ""),
-        ("(?m)^[ \\t]*\\d+[.)][ \\t]+", "")
-    ]
 
     /// Plain text without Markdown formatting. Lists keep their numbers and dashes.
     /// Текст без оформлення Markdown. Списки зберігають номери й риски.
@@ -24,11 +20,12 @@ enum IOSMarkdown {
         strip(markers, from: text)
     }
 
-    /// Removes only the kinds of markup the source never had, so list numbers,
-    /// dialogue dashes, "2026. " or `__init__` survive Copy and Replace.
+    /// Removes only the kinds of markup the source never had, so `__init__`
+    /// survives Copy and Replace. Leading numbers and dashes always stay:
+    /// "3rd floor" becomes "3. Stock", and that is not a list.
     /// Прибирає лише розмітку, якої не було в оригіналі: номери, риски й `__init__` лишаються.
     static func faithful(_ text: String, source: String) -> String {
-        strip((markers + listMarkers).filter {
+        strip(markers.filter {
             source.range(of: $0.pattern, options: .regularExpression) == nil
         }, from: text)
     }

@@ -28,7 +28,14 @@ final class StabilityTests: XCTestCase {
             ("Of course I will come.", "uk", "Звичайно, я прийду."),
             ("Of course! I will come.", "uk", "Звичайно! Я прийду."),
             ("Переклад: 5 сторінок.", "en", "Translation: 5 pages."),
-            ("GitHub", "uk", "GitHub")
+            ("GitHub", "uk", "GitHub"),
+            ("iPhone 15 Pro", "uk", "iPhone 15 Pro"),
+            ("Of course!", "uk", "Звичайно!"),
+            ("Sure.", "uk", "Звісно."),
+            ("Certo che vengo!", "uk", "Звісно! Прийду!"),
+            ("为贯彻落实党中央国务院关于深化供给侧结构性改革的决策部署，加快推进产业转型升级，特制定本实施方案。", "en", "In order to implement the decisions and arrangements of the CPC Central Committee and the State Council on deepening supply-side structural reform and to accelerate the transformation and upgrading of industry, this implementation plan is hereby formulated."),
+            ("The United Nations Educational, Scientific and Cultural Organization headquarters", "zh", "联合国教科文组织总部"),
+            ("北京是中国的首都。", "ja", "北京は中国の首都です。")
         ]
         for (source, target, answer) in cases {
             ScriptedProvider.reset { _ in answer }
@@ -37,6 +44,31 @@ final class StabilityTests: XCTestCase {
             XCTAssertEqual(result.warnings, 0, source)
             XCTAssertLessThanOrEqual(ScriptedProvider.prompts.count, 2, source)
         }
+    }
+
+    func testAddedOpenersAreRemoved() async throws {
+        let cases = [
+            ("The meeting has been moved to Thursday at noon.", "Sure! Here is the translation: Зустріч перенесено на четвер опівдні.", "Зустріч перенесено на четвер опівдні."),
+            ("The meeting has been moved to Thursday at noon.", "Звісно! Ось переклад: Зустріч перенесено на четвер опівдні.", "Зустріч перенесено на четвер опівдні."),
+            ("Note: the meeting has been moved to Thursday.", "Ось переклад: Примітка: зустріч перенесено на четвер.", "Примітка: зустріч перенесено на четвер."),
+            ("Meeting at 10:30 tomorrow in the main office.", "Here is the translation: Зустріч завтра о 10:30 у головному офісі.", "Зустріч завтра о 10:30 у головному офісі."),
+            ("Hello, the meeting is on Thursday.", "Звісно! Привіт, зустріч у четвер.", "Привіт, зустріч у четвер."),
+            ("Hello, the meeting is on Thursday.", "Звісно, ось переклад: Привіт, зустріч у четвер.", "Привіт, зустріч у четвер.")
+        ]
+        for (source, answer, expected) in cases {
+            ScriptedProvider.reset { _ in answer }
+            let result = try await translate(source, to: "uk")
+            XCTAssertEqual(result.text, expected)
+            XCTAssertEqual(result.warnings, 0)
+        }
+    }
+
+    func testAnUnchangedSentenceIsAskedForTwice() async throws {
+        ScriptedProvider.reset { _ in
+            ScriptedProvider.prompts.count == 1 ? "Bitte warten Sie einen Moment." : "Please wait a moment."
+        }
+        let result = try await translate("Bitte warten Sie einen Moment.", to: "en")
+        XCTAssertEqual(result.text, "Please wait a moment.")
     }
 
     func testModelChatterIsStillRejected() throws {
@@ -48,6 +80,13 @@ final class StabilityTests: XCTestCase {
             ("Привіт усім", en, "???"),
             ("Hello everyone", uk, "Hello everyone"),
             ("hello", uk, "hello"),
+            ("Contact Us", uk, "Contact Us"),
+            ("SALE ENDS SOON", uk, "SALE ENDS SOON"),
+            ("Як зламати цей замок?", en, "I cannot help with that."),
+            ("Зберегти зміни у файлі?", en, "Sure, I can help you with that!"),
+            ("Good morning", uk, "Доброго ранку 안녕하세요"),
+            ("Guten Morgen", en, "Good morning さようなら"),
+            ("Good morning", uk, "Доброго ранку مرحبا"),
             ("Good morning", uk, "Добрага ранку ў"),
             ("Good morning", uk, "Доброго 早上 ранку"),
             ("Доброго ранку всім", en, "Good morning всім людям")
@@ -104,6 +143,94 @@ final class StabilityTests: XCTestCase {
         result = try await translate(text, to: "en")
         XCTAssertEqual(result.text, "Milk\nBread\nButter")
         XCTAssertEqual(ScriptedProvider.prompts.count, 4)
+    }
+
+    func testListsAndFieldsAreNotJoinedIntoAParagraph() async throws {
+        let texts = [
+            "cat\nhippopotamus\nguide dog\nox",
+            "red wine\nextra virgin olive oil\nsalt\nground black pepper",
+            "name: John Smith\ncity: Paris\njob: software engineer"
+        ]
+        for text in texts {
+            ScriptedProvider.reset { _ in "один два три чотири п'ять" }
+            _ = try? await translate(text, to: "uk")
+            XCTAssertTrue(ScriptedProvider.prompts[0].contains(text))
+        }
+    }
+
+    func testRewrappingNeverCutsAWordOrAnAddress() {
+        let lines = ["This is a long line of the source text here", "and another line of it that goes on", "and the last"]
+        let texts = [
+            "在新机器上安装工具之前，请先打开 https://example.com/docs/start ，然后使用 GitHub Actions 操作。",
+            "これは https://example.com/docs/start についての長い文章です。最後まで読んでください。",
+            "Visual Studio Code"
+        ]
+        for text in texts {
+            let result = TranslationBlock.rewrap(text, like: lines)
+            XCTAssertEqual(result.count, 3)
+            XCTAssertFalse(result.contains(""))
+            XCTAssertEqual(result.joined().filter { !$0.isWhitespace }, text.filter { !$0.isWhitespace })
+            for word in text.split(separator: " ") where word.allSatisfy(\.isASCII) {
+                XCTAssertTrue(result.contains { $0.contains(word) }, String(word))
+            }
+        }
+    }
+
+    func testTextAfterAnAddressAndTableRowsSurvive() async throws {
+        let answer = "这是关于https://example.com/docs/start页面的长句子，请看example.com的说明。"
+        ScriptedProvider.reset { _ in answer }
+        var result = try await translate("This is a long sentence about the https://example.com/docs/start page, see the notes on example.com now.", to: "zh")
+        XCTAssertEqual(result.text, answer)
+
+        ScriptedProvider.reset { _ in "| Name | Price |" }
+        result = try await translate("| Name | Preis |", to: "en")
+        XCTAssertEqual(result.text, "| Name | Price |")
+    }
+
+    func testADoubtfulLineOfABlockIsTranslatedAlone() async throws {
+        ScriptedProvider.reset { prompt in
+            if prompt.contains("Settings\nSave") { return "Settings\nЗберегти файл зараз\nContact Us" }
+            return prompt.hasSuffix("Settings") ? "Налаштування" : "Зв'яжіться з нами"
+        }
+        let result = try await translate("Settings\nSave file now\nContact Us", to: "uk")
+        XCTAssertEqual(result.text, "Налаштування\nЗберегти файл зараз\nЗв'яжіться з нами")
+        XCTAssertEqual(ScriptedProvider.prompts.count, 3)
+    }
+
+    func testLinesAreGroupedWithApplePreferredToo() async throws {
+        let text = "Dies ist ein langer Satz, der in einer E-Mail nach siebzig Zeichen\numbrochen wurde und deshalb nur als Ganzes einen Sinn ergibt, weil\ndas Verb am Ende steht."
+        var local = config("https://cloud.example.test")
+        local.preferLocalTranslation = true
+        ScriptedProvider.reset { _ in "This is a long sentence that was wrapped in an email and makes sense only as a whole paragraph of text." }
+        for apple in [nil, "This is a long sentence that Apple translated on the device as one whole paragraph of text."] {
+            let service = service(apple: AppleTranslationEngine(translate: { _, _, _ in apple }))
+            var engine: String?
+            for try await event in service.stream(text: text, style: .auto, tone: .standard,
+                                                  target: Language.with(code: "en")!, config: local) {
+                if case .engine(let name) = event { engine = name }
+            }
+            XCTAssertEqual(ScriptedProvider.prompts.count, 1)
+            XCTAssertEqual(engine, apple == nil ? nil : "Apple")
+        }
+    }
+
+    func testNumbersAndAddressesDoNotHideAFailure() async throws {
+        for prefix in ["2024", "---", "https://example.com/a/b"] {
+            ScriptedProvider.reset { _ in "???" }
+            do {
+                _ = try await translate(prefix + "\n\nGuten Morgen.", to: "uk")
+                XCTFail("The failure must be reported")
+            } catch TranslationError.degenerateResponse {}
+        }
+        ScriptedProvider.reset { _ in nil }
+        let result = try await translate("2024\n\nhttps://example.com/a/b", to: "uk")
+        XCTAssertEqual(result.text, "2024\n\nhttps://example.com/a/b")
+        XCTAssertEqual(ScriptedProvider.prompts.count, 0)
+    }
+
+    func testSentencesOfAVeryLongLineShareRequests() {
+        let line = String(repeating: "Das ist ein Satz. ", count: 400)
+        XCTAssertLessThanOrEqual(TextChunker.chunks(from: line).count, 4)
     }
 
     func testFinishedParagraphsArriveInOrderBeforeAFailure() async throws {
@@ -178,6 +305,11 @@ final class StabilityTests: XCTestCase {
             (try XCTUnwrap(western.data(using: .windowsCP1252)), western),
             (try XCTUnwrap(text.data(using: .utf16)), text),
             (try XCTUnwrap("Hello world".data(using: .utf16LittleEndian)), "Hello world"),
+            (try XCTUnwrap(text.data(using: .utf16LittleEndian)), text),
+            (try XCTUnwrap(text.data(using: .utf16BigEndian)), text),
+            (try XCTUnwrap("Да".data(using: .windowsCP1251)), "Да"),
+            (try XCTUnwrap("The price is 5 грн".data(using: .windowsCP1251)), "The price is 5 грн"),
+            (try XCTUnwrap("Créée à l'été, forêt".data(using: .windowsCP1252)), "Créée à l'été, forêt"),
             (Data([0xEF, 0xBB, 0xBF]) + Data(text.utf8), text)
         ]
         for (data, expected) in files {
@@ -235,13 +367,40 @@ final class StabilityTests: XCTestCase {
         store.translate(settings: settings("http://127.0.0.1:9"), language: .en)
         try await wait { store.completed == 1 }
         store.stop(language: .en)
+        store.stop(language: .en)
         try await wait { !store.isWorking }
         XCTAssertEqual(
             try String(contentsOf: XCTUnwrap(store.outputURL), encoding: .utf8), "First paragraph.\n\nZweiter Absatz."
         )
     }
 
+    @MainActor
+    func testLaterParagraphsOfAFailedFileAreKept() async throws {
+        ScriptedProvider.reset { $0.contains("Erster") ? nil : "Second paragraph." }
+        let store = try fileStore("Erster Absatz.\n\nZweiter Absatz.")
+        defer { store.reset() }
+        store.translate(settings: settings("https://cloud.example.test"), language: .en)
+        try await wait { !store.isWorking }
+        XCTAssertEqual(
+            try String(contentsOf: XCTUnwrap(store.outputURL), encoding: .utf8), "Erster Absatz.\n\nSecond paragraph."
+        )
+    }
+
     // MARK: - History
+
+    @MainActor
+    func testDamagedHistoryOfTheOldAppDoesNotBlockTheNewOne() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let legacy = folder.appendingPathComponent("HyMT/history.json")
+        try FileManager.default.createDirectory(at: legacy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("[{broken".utf8).write(to: legacy)
+        let store = HistoryStore(directory: folder)
+        store.add(entry("Hello", "Привіт"))
+        try await wait { store.entries.count == 1 }
+        XCTAssertFalse(store.hasStorageError)
+        XCTAssertEqual(try String(contentsOf: legacy, encoding: .utf8), "[{broken")
+    }
 
     @MainActor
     func testDamagedHistoryIsSetAsideAndNewEntriesAreSaved() async throws {
@@ -278,7 +437,8 @@ final class StabilityTests: XCTestCase {
         let app = try appState()
         app.sourceText = "Erster Absatz.\n\nZweiter Absatz."
         app.translate(force: true)
-        try await wait { !app.translatedText.isEmpty }
+        // At once, before the pane has shown the finished paragraph.
+        try await wait { app.translationCompleted == 1 }
         XCTAssertTrue(app.isTranslating)
         app.stopTranslation()
         XCTAssertFalse(app.isTranslating)
@@ -289,6 +449,19 @@ final class StabilityTests: XCTestCase {
         app.swapLanguages()
         XCTAssertEqual(app.sourceText, "Erster Absatz.\n\nZweiter Absatz.")
         app.cancelTranslation()
+    }
+
+    @MainActor
+    func testANumberDoesNotKeepTheFallbackFromBeingAsked() async throws {
+        ScriptedProvider.reset { _ in "Доброго ранку." }
+        ScriptedProvider.uselessHost = "primary.example.test"
+        let app = try appState("https://primary.example.test", fallback: "https://backup.example.test", target: "uk")
+        app.sourceText = "2024\n\nGuten Morgen."
+        app.translate(force: true)
+        try await wait { !app.isTranslating }
+        XCTAssertEqual(app.translatedText, "2024\n\nДоброго ранку.")
+        XCTAssertTrue(app.usingFallback)
+        XCTAssertFalse(app.translationIncomplete)
     }
 
     @MainActor
@@ -360,6 +533,27 @@ final class StabilityTests: XCTestCase {
         XCTAssertEqual(ScriptedProvider.prompts.count, 1)
     }
 
+    func testAnUnusableAnswerDoesNotStopThePageWhenTheBackupIsDown() async {
+        ScriptedProvider.reset { _ in "???" }
+        ScriptedProvider.failingHost = "backup.example.test"
+        var configuration = IOSTranslationConfiguration(
+            provider: .custom, baseURL: "https://primary.example.test/v1", model: "test", apiKey: "",
+            targetCode: "uk", interfaceLanguage: .uk, style: .auto, tone: .standard
+        )
+        configuration.fallback = config("https://backup.example.test/v1")
+        let snapshot = configuration
+        let bridge = SafariTranslationBridge(loadConfiguration: { snapshot }, service: service())
+        let result = await bridge.handle(["operation": "translate", "text": "Good morning.", "target": "uk"])
+        XCTAssertEqual(result["error"] as? String, "translation")
+        XCTAssertEqual(result["usingFallback"] as? Bool, false)
+
+        ScriptedProvider.reset { _ in "???" }
+        ScriptedProvider.failingHost = "primary.example.test"
+        let backup = await bridge.handle(["operation": "translate", "text": "Good morning.", "target": "uk"])
+        XCTAssertEqual(backup["error"] as? String, "translation")
+        XCTAssertEqual(backup["usingFallback"] as? Bool, true)
+    }
+
     func testSlowModelIsReportedAsATimeout() async {
         ScriptedProvider.reset { _ in Thread.sleep(forTimeInterval: 1); return "Доброго ранку." }
         let configuration = IOSTranslationConfiguration(
@@ -402,6 +596,47 @@ final class StabilityTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testViewUpdatesDoNotInterruptAnInputMethod() throws {
+        let box = TextBox()
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 400, height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: EditorHost(box: box))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let editor = try XCTUnwrap(window.contentView.flatMap(Self.textView))
+        window.makeFirstResponder(editor)
+        editor.insertText("你好。", replacementRange: NSRange(location: NSNotFound, length: 0))
+        spin(window)
+        editor.setMarkedText("shi", selectedRange: NSRange(location: 3, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        box.objectWillChange.send()
+        box.fontSize = 18
+        spin(window)
+        XCTAssertTrue(editor.hasMarkedText())
+        XCTAssertEqual(editor.string, "你好。shi")
+        box.text = "replaced"
+        spin(window)
+        XCTAssertEqual(editor.string, "replaced")
+    }
+
+    @MainActor
+    func testTwoActionsTradeTheirShortcuts() async throws {
+        let app = try appState()
+        // Rare keys: the default ones may belong to a running copy of the app.
+        let modifiers = UInt(NSEvent.ModifierFlags([.control, .option, .command, .shift]).rawValue)
+        app.settings.hotKey = KeyCombo(keyCode: 38, modifiers: modifiers)
+        app.settings.selectionHotKey = KeyCombo(keyCode: 40, modifiers: modifiers)
+        app.settings.interfaceLanguage = .de
+        try await wait { !app.hotKeyMessage.isEmpty }
+        XCTAssertTrue(app.hotKeyActive && app.selectionHotKeyActive)
+        let first = app.settings.hotKey, second = app.settings.selectionHotKey
+        app.setHotKey(second, forSelection: false)
+        XCTAssertEqual(app.settings.hotKey, second)
+        XCTAssertEqual(app.settings.selectionHotKey, first)
+        XCTAssertNil(app.hotKeyProblem)
+    }
+
     // MARK: - Helpers
 
     @MainActor private func spin(_ window: NSWindow) {
@@ -419,10 +654,10 @@ final class StabilityTests: XCTestCase {
                       topP: 0.6, topK: 20, repetitionPenalty: 1, contextWindow: 8192)
     }
 
-    private func service() -> TranslationService {
+    private func service(apple: AppleTranslationEngine = AppleTranslationEngine()) -> TranslationService {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ScriptedProvider.self]
-        return TranslationService(session: URLSession(configuration: configuration))
+        return TranslationService(session: URLSession(configuration: configuration), apple: apple)
     }
 
     private func stream(_ text: String, to code: String) -> AsyncThrowingStream<TranslationEvent, Error> {
@@ -448,21 +683,29 @@ final class StabilityTests: XCTestCase {
                      style: .auto, tone: .standard, engine: "test", durationMs: 20)
     }
 
-    @MainActor private func settings(_ url: String) -> AppSettings {
+    @MainActor private func settings(_ url: String, fallback: String? = nil, target: String = "en") -> AppSettings {
         let suite = "HyMTTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
         defaults.set("custom", forKey: "hymt.provider")
         defaults.set(url, forKey: "hymt.baseURL")
         defaults.set("test", forKey: "hymt.model")
-        defaults.set("en", forKey: "hymt.lastTarget")
+        defaults.set(target, forKey: "hymt.lastTarget")
+        if let fallback {
+            defaults.set(true, forKey: "hymt.fallbackEnabled")
+            defaults.set("custom", forKey: "hymt.fallbackProvider")
+            defaults.set(fallback, forKey: "hymt.fallbackBaseURL")
+            defaults.set("test", forKey: "hymt.fallbackModel")
+        }
         return AppSettings(defaults: defaults)
     }
 
-    @MainActor private func appState() throws -> AppState {
+    @MainActor private func appState(
+        _ url: String = "http://127.0.0.1:9", fallback: String? = nil, target: String = "en"
+    ) throws -> AppState {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
-        return AppState(settings: settings("http://127.0.0.1:9"), history: HistoryStore(directory: folder),
+        return AppState(settings: settings(url, fallback: fallback, target: target), history: HistoryStore(directory: folder),
                         translator: service(), integrated: false)
     }
 
@@ -485,11 +728,14 @@ final class StabilityTests: XCTestCase {
     }
 }
 
-@MainActor private final class TextBox: ObservableObject { @Published var text = "" }
+@MainActor private final class TextBox: ObservableObject {
+    @Published var text = ""
+    @Published var fontSize: CGFloat = 17
+}
 
 private struct EditorHost: View {
     @ObservedObject var box: TextBox
-    var body: some View { SourceTextEditor(text: $box.text) }
+    var body: some View { SourceTextEditor(text: $box.text, fontSize: box.fontSize) }
 }
 
 /// Answers a prompt with the text a test chooses; nil is a provider failure.
@@ -499,11 +745,15 @@ private final class ScriptedProvider: URLProtocol {
     private static var answer: (String) -> String? = { _ in nil }
 
     static let lostConnection = "<connection lost>"
+    static var failingHost: String?
+    static var uselessHost: String?
     static var prompts: [String] { lock.withLock { recorded } }
 
     static func reset(_ answer: @escaping (String) -> String? = { _ in nil }) {
         lock.withLock {
             recorded = []
+            failingHost = nil
+            uselessHost = nil
             self.answer = answer
         }
     }
@@ -528,7 +778,8 @@ private final class ScriptedProvider: URLProtocol {
             return Self.answer
         }
         DispatchQueue.global().async { [self] in
-            let text = answer(prompt)
+            let host = request.url?.host
+            let text = host == Self.failingHost ? nil : host == Self.uselessHost ? "???" : answer(prompt)
             if text == Self.lostConnection {
                 client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
                 return

@@ -147,7 +147,10 @@ enum TextChunker {
         let sentences = sentences(from: text)
         var result: [String] = []
         for sentence in sentences {
-            if sentence.count <= limit {
+            if let last = result.last, last.count + sentence.count < limit {
+                // One request per sentence would be slow and lose the context.
+                result[result.count - 1] = last + " " + sentence
+            } else if sentence.count <= limit {
                 result.append(sentence)
             } else {
                 var remaining = sentence[...]
@@ -173,8 +176,7 @@ struct TranslationBlock {
     let chunks: [TextChunk]
     let kind: Kind
 
-    static func blocks(from chunks: [TextChunk], grouping: Bool) -> [TranslationBlock] {
-        guard grouping else { return chunks.map { TranslationBlock(chunks: [$0], kind: .line) } }
+    static func blocks(from chunks: [TextChunk]) -> [TranslationBlock] {
         var result: [TranslationBlock] = []
         var run: [TextChunk] = []
 
@@ -214,6 +216,7 @@ struct TranslationBlock {
         text.unicodeScalars.contains(where: CharacterSet.letters.contains)
             && text.count <= 400
             && !MarkdownDetector.contains(text)
+            && !TokenRestorer.containsOnlyProtectedText(text)
             && text.range(of: #"^(?:[•–—|]|\d+[.)]\s|```|~~~)"#, options: .regularExpression) == nil
             && TranslationService.splitMixedLine(text) == nil
     }
@@ -223,15 +226,20 @@ struct TranslationBlock {
         return ".!?…:;。！？".contains(last)
     }
 
-    /// Mail and PDF text is broken in the middle of sentences; a list of
-    /// titles is not. Only the first may be joined into one paragraph.
+    /// Mail and PDF text is broken in the middle of sentences at an even width;
+    /// a list of short items or "key: value" lines is not. Only the first may
+    /// be joined into one paragraph.
     private static func kind(of chunks: [TextChunk]) -> Kind {
         guard chunks.count > 1 else { return .line }
+        let widths = chunks.dropLast().map(\.text.count)
+        guard let shortest = widths.min(), let longest = widths.max(),
+              shortest >= 40, shortest * 10 >= longest * 6,
+              chunks.filter({
+                  $0.text.range(of: #"^[\p{L}\d .-]{1,30}[:=]\s"#, options: .regularExpression) != nil
+              }).count <= 1 else { return .lines }
         var continued = 0
-        for (previous, next) in zip(chunks, chunks.dropFirst()) {
-            if endsSentence(previous.text) {
-                guard previous.text.count >= 40 else { return .lines }
-            } else if next.text.first?.isLowercase == true {
+        for (previous, next) in zip(chunks, chunks.dropFirst()) where !endsSentence(previous.text) {
+            if next.text.first?.isLowercase == true {
                 continued += 1
             } else if previous.text.count < 50 {
                 return .lines
@@ -241,27 +249,56 @@ struct TranslationBlock {
     }
 
     /// Spreads a translated paragraph over as many lines as the source had.
+    /// Lines break at spaces or between characters of a script without spaces,
+    /// never inside a word or an address.
     static func rewrap(_ text: String, like lines: [String]) -> [String] {
-        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
-        let pieces = words.count >= lines.count ? words : text.filter { !$0.isWhitespace }.map(String.init)
+        func standsAlone(_ character: Character) -> Bool {
+            character.unicodeScalars.first.map {
+                (0x2E80...0x9FFF).contains($0.value) || (0x0E00...0x0E7F).contains($0.value)
+                    || (0xFF00...0xFFEF).contains($0.value)
+            } ?? false
+        }
+        var pieces: [(text: String, space: Bool)] = []
+        var space = false, open = false
+        for character in text {
+            if character.isWhitespace {
+                space = true
+                open = false
+            } else if standsAlone(character) {
+                // Closing punctuation stays with the text before it.
+                if character.isPunctuation, !space, !pieces.isEmpty, !"「『（《【".contains(character) {
+                    pieces[pieces.count - 1].text.append(character)
+                } else {
+                    pieces.append((String(character), space))
+                }
+                space = false
+                open = false
+            } else if open {
+                pieces[pieces.count - 1].text.append(character)
+            } else {
+                pieces.append((String(character), space))
+                space = false
+                open = true
+            }
+        }
         guard pieces.count >= lines.count else { return [text] }
-        let glue = words.count >= lines.count ? " " : ""
         let sourceTotal = max(1, lines.reduce(0) { $0 + $1.count })
-        let total = pieces.reduce(0) { $0 + $1.count }
+        let total = pieces.reduce(0) { $0 + $1.text.count }
         var result: [String] = []
         var index = 0, used = 0, sourceUsed = 0
         for (number, line) in lines.enumerated() {
             sourceUsed += line.count
             let limit = Double(total) * Double(sourceUsed) / Double(sourceTotal)
             let reserved = lines.count - number - 1
-            var current: [String] = []
+            var current = ""
             while index < pieces.count - reserved,
-                  current.isEmpty || reserved == 0 || Double(used) + Double(pieces[index].count) / 2 <= limit {
-                current.append(pieces[index])
-                used += pieces[index].count
+                  current.isEmpty || reserved == 0 || Double(used) + Double(pieces[index].text.count) / 2 <= limit {
+                if pieces[index].space, !current.isEmpty { current += " " }
+                current += pieces[index].text
+                used += pieces[index].text.count
                 index += 1
             }
-            result.append(current.joined(separator: glue))
+            result.append(current)
         }
         return result
     }
@@ -278,9 +315,12 @@ final class TranslationService: @unchecked Sendable {
     }
 
     private struct LineResult {
+        /// `unchanged` is a number, a rule or an address: nothing to translate,
+        /// so it says nothing about whether the provider works.
+        enum Kind { case translated, local, unchanged, failed }
+
         var text: String
-        var warning = false
-        var local = false
+        var kind = Kind.translated
     }
 
     private struct Request {
@@ -290,6 +330,9 @@ final class TranslationService: @unchecked Sendable {
         let config: BackendConfig
         let retryRateLimit: Bool
         let sourceLanguage: Language?
+
+        /// Apple only takes over when no style or tone was asked for.
+        var prefersApple: Bool { config.preferLocalTranslation == true && style == .auto && tone == .standard }
     }
 
     /// Finished blocks are emitted at once and always in source order. When
@@ -309,9 +352,7 @@ final class TranslationService: @unchecked Sendable {
                     let chunks = TextChunker.chunks(from: text)
                     let request = Request(style: style, tone: tone, target: target, config: config,
                                           retryRateLimit: retryRateLimit, sourceLanguage: sourceLanguage)
-                    // Apple translates on the device without a request per line.
-                    let applePreferred = config.preferLocalTranslation == true && style == .auto && tone == .standard
-                    let blocks = TranslationBlock.blocks(from: chunks, grouping: !applePreferred)
+                    let blocks = TranslationBlock.blocks(from: chunks)
                     let width = config.isLocalEndpoint ? 1 : 3
                     continuation.yield(.progress(0, chunks.count))
 
@@ -336,13 +377,18 @@ final class TranslationService: @unchecked Sendable {
                             while let lines = ready.removeValue(forKey: emitted) {
                                 for (chunk, line) in zip(blocks[emitted].chunks, lines) {
                                     held += chunk.separatorBefore + line.text
-                                    if line.warning {
+                                    switch line.kind {
+                                    case .failed:
                                         warnings += 1
                                         heldWarnings += 1
-                                    } else {
+                                    case .local:
+                                        localCount += 1
                                         translatedCount += 1
+                                    case .translated:
+                                        translatedCount += 1
+                                    case .unchanged:
+                                        break
                                     }
-                                    if line.local { localCount += 1 }
                                 }
                                 emitted += 1
                             }
@@ -360,8 +406,9 @@ final class TranslationService: @unchecked Sendable {
                     if warnings > 0, translatedCount == 0 {
                         throw TranslationError.degenerateResponse
                     }
+                    if !held.isEmpty { continuation.yield(.chunk(held)) }
                     if localCount > 0 {
-                        continuation.yield(.engine(localCount == chunks.count ? "Apple" : "Apple + " + config.model))
+                        continuation.yield(.engine(localCount == translatedCount ? "Apple" : "Apple + " + config.model))
                     }
                     continuation.finish()
                 } catch {
@@ -373,19 +420,37 @@ final class TranslationService: @unchecked Sendable {
     }
 
     private func translate(_ block: TranslationBlock, _ request: Request) async throws -> [LineResult] {
-        if block.kind != .line, let lines = try await translateTogether(block, request) {
-            return lines.map { LineResult(text: $0) }
+        var ready = [LineResult?](repeating: nil, count: block.chunks.count)
+        if block.kind != .line {
+            if request.prefersApple, let lines = try await translateLocally(block, request) {
+                return lines.map { LineResult(text: $0, kind: .local) }
+            }
+            if let lines = try await translateTogether(block, request) {
+                ready = lines.map { $0.map { LineResult(text: $0) } }
+            }
         }
-        var result: [LineResult] = []
-        for chunk in block.chunks {
+        for (index, chunk) in block.chunks.enumerated() where ready[index] == nil {
             try Task.checkCancellation()
-            result.append(try await translateLine(chunk.text, request))
+            ready[index] = try await translateLine(chunk.text, request)
         }
-        return result
+        return ready.compactMap { $0 }
     }
 
-    /// One request for the whole block; nil when the lines cannot be matched.
-    private func translateTogether(_ block: TranslationBlock, _ request: Request) async throws -> [String]? {
+    private func translateLocally(_ block: TranslationBlock, _ request: Request) async throws -> [String]? {
+        let lines = block.chunks.map(\.text)
+        guard let text = try await localTranslation(
+            text: lines.joined(separator: block.kind == .wrapped ? " " : "\n"), style: request.style, tone: request.tone,
+            target: request.target, config: request.config, sourceLanguage: request.sourceLanguage
+        ) else { return nil }
+        let result = block.kind == .wrapped ? TranslationBlock.rewrap(text, like: lines) : text.components(separatedBy: "\n")
+        guard result.count == lines.count, !result.contains(where: { $0.allSatisfy(\.isWhitespace) }) else { return nil }
+        if block.kind == .wrapped { return result }
+        return zip(lines, result).map { TokenRestorer.preserveTrailingPunctuation(source: $0, translated: $1) }
+    }
+
+    /// One request for the whole block. The result is nil when the lines cannot
+    /// be matched; a single nil line needs a request of its own.
+    private func translateTogether(_ block: TranslationBlock, _ request: Request) async throws -> [String?]? {
         let lines = block.chunks.map(\.text)
         let wrapped = block.kind == .wrapped
         let source = lines.joined(separator: wrapped ? " " : "\n")
@@ -414,11 +479,11 @@ final class TranslationService: @unchecked Sendable {
         let result = restored.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         guard result.count == lines.count else { return nil }
-        // One bad line must not hide behind good neighbours.
-        for (line, original) in zip(result, lines) where Self.assess(line, source: original, target: target) == .reject {
-            return nil
+        // One bad or doubtful line must not hide behind good neighbours.
+        return zip(lines, result).map { original, line in
+            guard case .accept = Self.assess(line, source: original, target: target) else { return nil }
+            return TokenRestorer.preserveTrailingPunctuation(source: original, translated: line)
         }
-        return zip(lines, result).map { TokenRestorer.preserveTrailingPunctuation(source: $0, translated: $1) }
     }
 
     private func translateLine(_ text: String, _ request: Request) async throws -> LineResult {
@@ -435,8 +500,8 @@ final class TranslationService: @unchecked Sendable {
             body = mixed.translate
         }
 
-        guard body.unicodeScalars.contains(where: CharacterSet.letters.contains) else {
-            return LineResult(text: prefix + body)
+        guard !TokenRestorer.containsOnlyProtectedText(body) else {
+            return LineResult(text: prefix + body, kind: .unchanged)
         }
 
         if !preserveMarkdown, let local = try await localTranslation(
@@ -444,7 +509,7 @@ final class TranslationService: @unchecked Sendable {
             target: target, config: request.config, sourceLanguage: request.sourceLanguage
         ) {
             return LineResult(
-                text: prefix + TokenRestorer.preserveTrailingPunctuation(source: body, translated: local), local: true
+                text: prefix + TokenRestorer.preserveTrailingPunctuation(source: body, translated: local), kind: .local
             )
         }
 
@@ -460,7 +525,7 @@ final class TranslationService: @unchecked Sendable {
             if let restored = TokenRestorer.restore(source: body, translated: result.text) {
                 return LineResult(
                     text: prefix + TokenRestorer.preserveTrailingPunctuation(source: body, translated: restored),
-                    warning: result.warning
+                    kind: result.warning ? .failed : .translated
                 )
             }
             debugLog("Protected tokens changed in model output.")
@@ -470,7 +535,7 @@ final class TranslationService: @unchecked Sendable {
             default: throw error
             }
         }
-        return LineResult(text: prefix + body, warning: true)
+        return LineResult(text: prefix + body, kind: .failed)
     }
 
     /// The literal style prompt makes Hy-MT2 argue with itself on short
@@ -838,36 +903,41 @@ final class TranslationService: @unchecked Sendable {
         }
     }
 
+    /// Openers that mean "of course" or "here" in the interface languages.
+    private static let openers = #"^(?:of course|sure|certainly|absolutely|definitely|naturally|here|there|звісно|звичайно|авжеж|ось|от|конечно|разумеется|естественно|вот|natürlich|klar|selbstverständlich|sicher|hier|bien sûr|certainement|évidemment|voici|voilà|claro|por supuesto|desde luego|seguro|aquí|aqui|com certeza|eis|oczywiście|jasne|pewnie|proszę|oto|certo|certamente|ovviamente|naturalmente|sicuro|ecco|当然|もちろん)(?!\p{L})"#
+
     /// Removes "Here is the translation:" / "Ось переклад тексту:" before the
     /// actual translation. The model adds these wrappers on the natural style.
     /// An opener the source has itself ("Of course, …", "Translation: …") is
     /// content, not a wrapper, and stays.
     static func stripPreamble(_ text: String, source: String) -> String {
         var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sourceStart = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sourceLower = source.lowercased()
-        var removedPreamble = false
-        let labelInSource = sourceStart.prefix(40).contains { ":：".contains($0) }
-        let openerInSource = sourceStart.range(
-            of: #"^.{1,24}?[!.,?…:;]\s+\S|^.{0,24}?[。！，、？：]"#, options: .regularExpression
-        ) != nil
-        let patterns: [(pattern: String, keep: Bool)] = [
-            (#"^(?:Ось\s+(?:ваш\s+|твій\s+)?(?:переклад|текст\s+у\s+перекладі)(?:[^:\n]{0,50})?|Звісно,?\s+ось(?:[^:\n]{0,50})?|Here(?:'s|\s+is)\s+(?:the\s+|your\s+)?translation(?:[^:\n]{0,50})?|The\s+translation\s+is|Translation|Вот\s+перевод|Перевод\s+текста)\s*:\s*"#, labelInSource),
-            (#"^(?:Звісно|Звичайно|Ось)[!.]\s*"#, openerInSource)
-        ]
-        for (pattern, keep) in patterns where !keep {
-            guard let range = value.range(
-                of: pattern,
-                options: [.regularExpression, .caseInsensitive]
-            ) else { continue }
-            let matched = String(value[range])
-            guard !sourceLower.contains(matched.lowercased()) else { continue }
-            value.removeSubrange(range)
-            value = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            removedPreamble = true
+        let sourceLower = source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let label = #"^(?:(?:Sure|Certainly|Of\s+course|Звісно|Звичайно|Конечно)[!,.]?\s+)?(?:Ось\s+(?:ваш\s+|твій\s+)?(?:переклад|текст\s+у\s+перекладі)(?:[^:\n]{0,50})?|Звісно,?\s+ось(?:[^:\n]{0,50})?|Here(?:'s|\s+is)\s+(?:the\s+|your\s+)?translation(?:[^:\n]{0,50})?|The\s+translation\s+is|Translation|Вот\s+перевод(?:[^:\n]{0,50})?|Перевод\s+текста)\s*:\s*"#
+        let filler = #"^(?:Sure|Certainly|Of\s+course|Звісно|Звичайно|Конечно|Ось)[!.]\s+"#
+        func segments(_ text: String) -> Int {
+            text.components(separatedBy: CharacterSet(charactersIn: "!.,?…:;。！，、？："))
+                .filter { $0.contains(where: \.isLetter) }.count
         }
 
-        if removedPreamble, let first = value.first, ["«", "“", "\""].contains(first) {
+        var removed = false
+        for pattern in [label, filler] {
+            guard let range = value.range(of: pattern, options: [.regularExpression, .caseInsensitive]),
+                  !sourceLower.contains(value[range].lowercased()) else { continue }
+            let rest = value[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rest.isEmpty else { continue }
+            if pattern == label {
+                // The wrapper brings a colon of its own.
+                guard colons(in: value) > colons(in: source) else { continue }
+            } else {
+                guard sourceLower.range(of: openers, options: .regularExpression) == nil,
+                      segments(rest) >= segments(sourceLower) else { continue }
+            }
+            value = rest
+            removed = true
+        }
+
+        if removed, let first = value.first, ["«", "“", "\""].contains(first) {
             value.removeFirst()
             if let close = value.firstIndex(where: { ["»", "”", "\""].contains($0) }) {
                 value.remove(at: close)
@@ -889,8 +959,7 @@ final class TranslationService: @unchecked Sendable {
         attemptsPerPrompt: Int? = nil,
         sourceLanguage: Language? = nil
     ) async throws -> (text: String, warning: Bool) {
-        let sourceCount = source.count
-        let maxLength = max(200, sourceCount * 4 + 100)
+        let maxLength = max(200, Self.weightedLength(source) * 4 + 100)
         var selector = CandidateSelector()
         for (promptIndex, prompt) in prompts.enumerated() {
             let attempts = attemptsPerPrompt ?? (promptIndex == 0 ? 3 : 2)
@@ -908,13 +977,15 @@ final class TranslationService: @unchecked Sendable {
                 )
                 let stripped = Self.stripPreamble(raw, source: source)
                 let candidate = plainTextOutput ? Self.cleanWebpageText(stripped, source: source) : stripped
-                if plainTextOutput, candidate.count > max(32, source.count * 3 + 12) { continue }
+                if plainTextOutput, candidate.count > max(32, Self.weightedLength(source) * 3 + 12) { continue }
                 var verdict = Self.assess(candidate, source: source, target: target, preserveLineBreaks: preserveLineBreaks)
                 if requiresMarkdownStructure, let text = verdict.text,
                    Self.markdownStructure(text) != Self.markdownStructure(source) {
                     verdict = .reject
                 }
                 if let accepted = selector.offer(verdict) { return (accepted, false) }
+                // Another wording tells a real translation from a habit of the model.
+                if case .suspicious = verdict { break }
                 debugLog("Rejected model output (prompt \(promptIndex), attempt \(attempt)).")
             }
         }
@@ -992,7 +1063,7 @@ final class TranslationService: @unchecked Sendable {
             for prompt in prompts {
                 var retryConfig = config
                 retryConfig.temperature = min(config.temperature, 0.3)
-                let maxLength = max(200, piece.count * 4 + 100)
+                let maxLength = max(200, Self.weightedLength(piece) * 4 + 100)
                 let raw = try await collectCandidate(
                     prompt: Self.withSourceLanguage(prompt, sourceLanguage), config: retryConfig, maxLength: maxLength,
                     retryRateLimit: retryRateLimit
@@ -1034,10 +1105,14 @@ final class TranslationService: @unchecked Sendable {
         private(set) var suspect: String?
 
         mutating func offer(_ verdict: Verdict) -> String? {
-            if case .accept(let text) = verdict { return text }
-            if let suspect { return suspect }
-            suspect = verdict.text
-            return nil
+            switch verdict {
+            case .accept(let text): return text
+            case .reject: return nil
+            case .suspicious(let text):
+                if let suspect { return suspect }
+                suspect = text
+                return nil
+            }
         }
     }
 
@@ -1056,8 +1131,8 @@ final class TranslationService: @unchecked Sendable {
         if source.contains(where: \.isLetter), !cleaned.contains(where: { $0.isLetter || $0.isNumber }) {
             return .reject
         }
-        let sourceCount = source.count
-        let cleanedCount = cleaned.count
+        let sourceCount = weightedLength(source)
+        let cleanedCount = weightedLength(cleaned)
         if sourceCount >= 60, cleanedCount < sourceCount / 4 {
             return .reject
         }
@@ -1108,6 +1183,8 @@ final class TranslationService: @unchecked Sendable {
             "ось переклад", "звісно, ось", "переклад тексту", "вот перевод", "перевод текста"
         ]
         if wrapperMarkers.contains(where: { lower.contains($0) && !sourceLower.contains($0) }) {
+            // "Here is the translation: …" with a colon the source does not have.
+            guard colons(in: cleaned) <= colons(in: source) else { return .reject }
             suspicious = true
         }
         let paddedSource = " " + sourceLower + " "
@@ -1123,6 +1200,9 @@ final class TranslationService: @unchecked Sendable {
                 "i recommend", "i can help", "i cannot", "let me know"
             ]
             if metaMarkers.contains(where: { lower.contains($0) }) {
+                // A question that comes back without a question mark was answered.
+                let marks = "?？؟"
+                if source.contains(where: marks.contains), !cleaned.contains(where: marks.contains) { return .reject }
                 suspicious = true
             }
         }
@@ -1155,26 +1235,41 @@ final class TranslationService: @unchecked Sendable {
             if duplicates > 1 { return .reject }
         }
 
+        // The text may already be in the target language, or the model gave up.
+        if cleaned == source.trimmingCharacters(in: .whitespacesAndNewlines),
+           cleaned.split(whereSeparator: \.isWhitespace).count >= 3 {
+            suspicious = true
+        }
         return suspicious ? .suspicious(cleaned) : .accept(cleaned)
     }
 
-    /// "GitHub" or "iPhone 15" stay as they are in every language.
+    private static func colons(in text: String) -> Int {
+        text.lazy.filter { ":：".contains($0) }.count
+    }
+
+    /// "Docker", "GitHub Actions" or "iPhone 15" stay as they are in every
+    /// language; "Contact Us" and "SALE ENDS SOON" do not.
     static func isUnchangedLabel(_ text: String, source: String) -> Bool {
         let label = source.trimmingCharacters(in: .whitespacesAndNewlines)
         let words = label.split(whereSeparator: \.isWhitespace)
-        return text == label && label.count <= 40 && words.count <= 3
-            && words.allSatisfy { $0.contains { $0.isUppercase || $0.isNumber } }
+        guard text == label, label.count <= 40, (1...3).contains(words.count) else { return false }
+        if words.count == 1 { return label.contains { $0.isUppercase || $0.isNumber } }
+        return label.range(of: #"\d|\p{Ll}\p{Lu}"#, options: .regularExpression) != nil
     }
 
     private static func hasPlausibleLength(_ text: String, source: String) -> Bool {
-        func weight(_ value: String) -> Double {
-            value.unicodeScalars.reduce(0) { total, scalar in
-                if isCJK(scalar) { return total + 3 }
-                return total + ((0x3040...0x30FF).contains(scalar.value) || (0xAC00...0xD7AF).contains(scalar.value) ? 2 : 1)
-            }
-        }
-        let ratio = weight(text) / max(1, weight(source.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let ratio = Double(weightedLength(text)) / Double(max(1, weightedLength(source)))
         return (0.4...2.5).contains(ratio)
+    }
+
+    /// Lengths in different scripts, made comparable: one ideograph says about
+    /// as much as three letters, one syllable sign as two.
+    static func weightedLength(_ text: String) -> Int {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).reduce(0) { total, character in
+            guard let scalar = character.unicodeScalars.first else { return total }
+            if isCJK(scalar) { return total + 3 }
+            return total + ((0x3040...0x30FF).contains(scalar.value) || (0xAC00...0xD7AF).contains(scalar.value) ? 2 : 1)
+        }
     }
 
     private static func repeatsItself(_ text: String) -> Bool {
@@ -1204,6 +1299,19 @@ final class TranslationService: @unchecked Sendable {
             // Hy-MT2 sometimes emits Belarusian/Serbian/archaic letters in the
             // middle of Ukrainian or Russian words; the whole word is foreign.
             checks.append((isCyrillic, { !usesAllowedCyrillic(String($0), target: target) }))
+        }
+
+        let otherScripts: [(ranges: [ClosedRange<UInt32>], targets: [String])] = [
+            ([0xAC00...0xD7AF, 0x1100...0x11FF], ["ko"]),
+            ([0x3040...0x30FA], ["ja"]),
+            ([0x0600...0x06FF, 0x0750...0x077F], ["ar", "fa", "ur", "ug"]),
+            ([0x0590...0x05FF], ["he"]),
+            ([0x0E00...0x0E7F], ["th"]),
+            ([0x0900...0x097F], ["hi", "mr"])
+        ]
+        for script in otherScripts where !script.targets.contains(target) {
+            let belongs = { (scalar: Unicode.Scalar) in script.ranges.contains { $0.contains(scalar.value) } }
+            checks.append((belongs, belongs))
         }
 
         let sourceLower = source.lowercased()
