@@ -422,10 +422,24 @@ final class TranslationService: @unchecked Sendable {
     private func translate(_ block: TranslationBlock, _ request: Request) async throws -> [LineResult] {
         var ready = [LineResult?](repeating: nil, count: block.chunks.count)
         if block.kind != .line {
-            if request.prefersApple, let lines = try await translateLocally(block, request) {
-                return lines.map { LineResult(text: $0, kind: .local) }
+            if request.prefersApple {
+                if let lines = try await translateLocally(block, request) {
+                    return lines.map { LineResult(text: $0, kind: .local) }
+                }
+                // What the device can translate must not leave it, so every
+                // line gets its chance before the block goes to a provider.
+                for (index, chunk) in block.chunks.enumerated() {
+                    if let line = try await localTranslation(
+                        text: chunk.text, style: request.style, tone: request.tone, target: request.target,
+                        config: request.config, sourceLanguage: request.sourceLanguage
+                    ) {
+                        ready[index] = LineResult(
+                            text: TokenRestorer.preserveTrailingPunctuation(source: chunk.text, translated: line), kind: .local
+                        )
+                    }
+                }
             }
-            if let lines = try await translateTogether(block, request) {
+            if ready.allSatisfy({ $0 == nil }), let lines = try await translateTogether(block, request) {
                 ready = lines.map { $0.map { LineResult(text: $0) } }
             }
         }
@@ -604,6 +618,18 @@ final class TranslationService: @unchecked Sendable {
         throw TranslationError.degenerateResponse
     }
 
+    /// Apple separates lines with an empty one; the source decides how many
+    /// line breaks there are. nil when the lines do not correspond.
+    /// Apple розділяє рядки порожнім; кількість переносів визначає оригінал.
+    static func withLineBreaks(of source: String, _ text: String) -> String? {
+        func isBlank(_ line: String) -> Bool { line.allSatisfy(\.isWhitespace) }
+        let sourceLines = source.components(separatedBy: "\n"), lines = text.components(separatedBy: "\n")
+        if sourceLines.count == lines.count { return text }
+        var rest = lines.filter { !isBlank($0) }[...]
+        guard rest.count == sourceLines.lazy.filter({ !isBlank($0) }).count else { return nil }
+        return sourceLines.map { isBlank($0) ? $0 : rest.removeFirst() }.joined(separator: "\n")
+    }
+
     /// Local translation never replaces explicit style, tone or Markdown instructions.
     /// Локальний переклад не підміняє явні вказівки стилю, тону чи Markdown.
     func localTranslation(text: String, style: TranslationStyle = .auto, tone: TranslationTone = .standard,
@@ -612,11 +638,11 @@ final class TranslationService: @unchecked Sendable {
         guard config.preferLocalTranslation == true, style == .auto, tone == .standard,
               (!respectMarkdown || !MarkdownDetector.contains(text)) else { return nil }
         do {
-            guard let result = try await apple.translate(text, sourceLanguage?.code, target.code),
+            guard let answer = try await apple.translate(text, sourceLanguage?.code, target.code),
+                  let result = Self.withLineBreaks(of: text, answer),
                   !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   Self.hasTargetScript(result, target: target.code),
-                  let restored = TokenRestorer.restore(source: text, translated: result),
-                  result.components(separatedBy: "\n").count == text.components(separatedBy: "\n").count else { return nil }
+                  let restored = TokenRestorer.restore(source: text, translated: result) else { return nil }
             try Task.checkCancellation()
             return restored
         } catch {
@@ -904,7 +930,7 @@ final class TranslationService: @unchecked Sendable {
     }
 
     /// Openers that mean "of course" or "here" in the interface languages.
-    private static let openers = #"^(?:of course|sure|certainly|absolutely|definitely|naturally|here|there|звісно|звичайно|авжеж|ось|от|конечно|разумеется|естественно|вот|natürlich|klar|selbstverständlich|sicher|hier|bien sûr|certainement|évidemment|voici|voilà|claro|por supuesto|desde luego|seguro|aquí|aqui|com certeza|eis|oczywiście|jasne|pewnie|proszę|oto|certo|certamente|ovviamente|naturalmente|sicuro|ecco|当然|もちろん)(?!\p{L})"#
+    private static let openers = #"^[¡¿"“«]*(?:of course|sure|certainly|absolutely|definitely|naturally|obviously|here|there|звісно|звичайно|авжеж|ось|от|конечно|разумеется|естественно|вот|natürlich|klar|selbstverständlich|sicher|hier|bien sûr|certainement|évidemment|voici|voilà|claro|por supuesto|desde luego|seguro|aquí|aqui|com certeza|eis|oczywiście|jasne|pewnie|proszę|oto|certo|certamente|ovviamente|naturalmente|sicuro|ecco|当然|もちろん)(?!\p{L})"#
 
     /// Removes "Here is the translation:" / "Ось переклад тексту:" before the
     /// actual translation. The model adds these wrappers on the natural style.

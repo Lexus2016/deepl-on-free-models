@@ -33,6 +33,8 @@ final class StabilityTests: XCTestCase {
             ("Of course!", "uk", "Звичайно!"),
             ("Sure.", "uk", "Звісно."),
             ("Certo che vengo!", "uk", "Звісно! Прийду!"),
+            ("¡Claro que vengo!", "uk", "Звісно! Прийду!"),
+            ("Obviously I will come.", "uk", "Звичайно! Я прийду."),
             ("为贯彻落实党中央国务院关于深化供给侧结构性改革的决策部署，加快推进产业转型升级，特制定本实施方案。", "en", "In order to implement the decisions and arrangements of the CPC Central Committee and the State Council on deepening supply-side structural reform and to accelerate the transformation and upgrading of industry, this implementation plan is hereby formulated."),
             ("The United Nations Educational, Scientific and Cultural Organization headquarters", "zh", "联合国教科文组织总部"),
             ("北京是中国的首都。", "ja", "北京は中国の首都です。")
@@ -214,6 +216,37 @@ final class StabilityTests: XCTestCase {
         }
     }
 
+    func testTextAppleCanTranslateNeverReachesAProvider() async throws {
+        let words = ["Milch": "Milk", "Brot": "Bread", "Butter": "Butter spread"]
+        var local = config("https://cloud.example.test")
+        local.preferLocalTranslation = true
+        for separator in ["\n\n", " "] {
+            // The real engine puts an empty line between lines, or merges them.
+            let service = service(apple: AppleTranslationEngine(translate: { text, _, _ in
+                text.components(separatedBy: "\n").compactMap { words[$0] }.joined(separator: separator)
+            }))
+            ScriptedProvider.reset { _ in "cloud" }
+            var result = ""
+            for try await event in service.stream(text: "Milch\nBrot\nButter", style: .auto, tone: .standard,
+                                                  target: Language.with(code: "en")!, config: local) {
+                if case .chunk(let piece) = event { result += piece }
+            }
+            XCTAssertEqual(result, "Milk\nBread\nButter spread")
+            XCTAssertEqual(ScriptedProvider.prompts.count, 0)
+        }
+        XCTAssertEqual(TranslationService.withLineBreaks(of: "a\n\nb\nc", "x\n\ny\n\nz"), "x\n\ny\nz")
+        XCTAssertNil(TranslationService.withLineBreaks(of: "a\nb", "x"))
+    }
+
+    func testTableCellsAreNotTakenForModelTokens() {
+        for text in ["| hydrogen | 1 |", "| hybrid | <b>yes</b> |", "x < hyper and y > z", "a | hy | b"] {
+            XCTAssertEqual(OutputSanitizer.clean(text), text)
+        }
+        for token in ["<｜hy_end▁of▁sentence｜>", "<|hy_end", "｜hy_place", "<｜hy-User"] {
+            XCTAssertEqual(OutputSanitizer.clean("Hello" + token), "Hello", token)
+        }
+    }
+
     func testNumbersAndAddressesDoNotHideAFailure() async throws {
         for prefix in ["2024", "---", "https://example.com/a/b"] {
             ScriptedProvider.reset { _ in "???" }
@@ -307,6 +340,9 @@ final class StabilityTests: XCTestCase {
             (try XCTUnwrap("Hello world".data(using: .utf16LittleEndian)), "Hello world"),
             (try XCTUnwrap(text.data(using: .utf16LittleEndian)), text),
             (try XCTUnwrap(text.data(using: .utf16BigEndian)), text),
+            (try XCTUnwrap("Questo è un testo e la città è là".data(using: .windowsCP1252)), "Questo è un testo e la città è là"),
+            (try XCTUnwrap("Questo è un testo".data(using: .windowsCP1252)), "Questo è un testo"),
+            (try XCTUnwrap("Il a dit : « à demain »".data(using: .windowsCP1252)), "Il a dit : « à demain »"),
             (try XCTUnwrap("Да".data(using: .windowsCP1251)), "Да"),
             (try XCTUnwrap("The price is 5 грн".data(using: .windowsCP1251)), "The price is 5 грн"),
             (try XCTUnwrap("Créée à l'été, forêt".data(using: .windowsCP1252)), "Créée à l'été, forêt"),

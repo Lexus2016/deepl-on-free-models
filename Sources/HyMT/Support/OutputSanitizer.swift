@@ -21,12 +21,13 @@ enum OutputSanitizer {
             value = value.replacingOccurrences(of: token, with: "")
         }
         value = value.replacingOccurrences(
-            of: #"[<｜|]hy_[A-Za-z0-9_▁]*[>|]?"#,
+            // A plain "|" starts a table cell ("| hydrogen |"), not a token.
+            of: #"(?:<[|｜]?|｜)hy_[A-Za-z0-9_▁]*[>|]?"#,
             with: "",
             options: .regularExpression
         )
         value = value.replacingOccurrences(
-            of: #"[<｜|]\s*hy[-_/]?[A-Za-z]*[^>]*"#,
+            of: #"(?:<[|｜]?|｜)\s*hy(?:[-_/▁]|end|user|assistant|place)[^>\n]*"#,
             with: "",
             options: .regularExpression
         )

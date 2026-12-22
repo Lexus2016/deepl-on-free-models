@@ -163,17 +163,18 @@ enum DocumentTranslator {
             return value.hasPrefix("\u{FEFF}") ? String(value.dropFirst()) : value
         }
         // Old Windows files carry no label. An accented Latin letter stands
-        // next to plain ones ("Größe"), a Cyrillic letter never does.
-        var high = 0, latin = 0
+        // next to plain ones ("Größe") or alone ("è"); Cyrillic makes whole words.
+        var high = 0, latin = 0, adjacent = false
         let bytes = [UInt8](data.prefix(65_536))
         func isASCIILetter(_ index: Int) -> Bool {
             bytes.indices.contains(index) && ((65...90).contains(bytes[index]) || (97...122).contains(bytes[index]))
         }
         for (index, byte) in bytes.enumerated() where byte >= 0xC0 {
             high += 1
+            if index > 0, bytes[index - 1] >= 0xC0 { adjacent = true }
             if isASCIILetter(index - 1) || isASCIILetter(index + 1) { latin += 1 }
         }
-        let encodings: [String.Encoding] = high > 0 && latin * 2 <= high
+        let encodings: [String.Encoding] = adjacent && latin * 2 <= high
             ? [.windowsCP1251, .isoLatin1] : [.windowsCP1252, .isoLatin1]
         for encoding in encodings {
             if let value = String(data: data, encoding: encoding) { return value }

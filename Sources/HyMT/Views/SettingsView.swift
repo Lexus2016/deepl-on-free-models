@@ -735,7 +735,7 @@ struct SettingsView: View {
                         ), defaultCombo: .standard, language: language)
                         Text(app.hotKeyMessage)
                             .font(.system(size: 11.5))
-                            .foregroundStyle(app.hotKeyActive ? Theme.success : Theme.danger)
+                            .foregroundStyle(app.hotKeyRefused ? Theme.danger : Theme.success)
                     }
                 }
 
@@ -747,7 +747,7 @@ struct SettingsView: View {
                         ), defaultCombo: .selection, language: language)
                         Text(app.selectionHotKeyMessage)
                             .font(.system(size: 11.5))
-                            .foregroundStyle(app.selectionHotKeyActive ? Theme.success : Theme.danger)
+                            .foregroundStyle(app.selectionHotKeyRefused ? Theme.danger : Theme.success)
                     }
                 }
 

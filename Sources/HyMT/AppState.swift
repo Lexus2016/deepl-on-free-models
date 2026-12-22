@@ -107,6 +107,9 @@ final class AppState: NSObject, ObservableObject {
     @Published var hotKeyActive: Bool = false
     @Published var hotKeyMessage: String = ""
     @Published var selectionHotKeyActive: Bool = false
+    /// The last combination was refused; the previous one may still work.
+    @Published var hotKeyRefused = false
+    @Published var selectionHotKeyRefused = false
     @Published var selectionHotKeyMessage: String = ""
     @Published var accessibilityGranted: Bool = AXIsProcessTrusted()
     @Published var providerModels: [String] = []
@@ -1272,9 +1275,11 @@ extension AppState {
         let active = registered || hotKeys.isRegistered(forSelection ? 2 : 1)
         if forSelection {
             selectionHotKeyActive = active
+            selectionHotKeyRefused = !registered
             selectionHotKeyMessage = message
         } else {
             hotKeyActive = active
+            hotKeyRefused = !registered
             hotKeyMessage = message
         }
         return registered

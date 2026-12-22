@@ -61,7 +61,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
         MARKETING_VERSION: "2.0.6"
-        CURRENT_PROJECT_VERSION: "21"
+        CURRENT_PROJECT_VERSION: "22"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
   TranslationProvider:
@@ -99,7 +99,7 @@ targets:
         SKIP_INSTALL: YES
         SUPPORTS_MACCATALYST: NO
         MARKETING_VERSION: "2.0.6"
-        CURRENT_PROJECT_VERSION: "21"
+        CURRENT_PROJECT_VERSION: "22"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
   ShareTranslation:
@@ -137,7 +137,7 @@ targets:
         SKIP_INSTALL: YES
         SUPPORTS_MACCATALYST: NO
         MARKETING_VERSION: "2.0.6"
-        CURRENT_PROJECT_VERSION: "21"
+        CURRENT_PROJECT_VERSION: "22"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
   SafariExtension:
@@ -171,7 +171,7 @@ targets:
         SKIP_INSTALL: YES
         SUPPORTS_MACCATALYST: NO
         MARKETING_VERSION: "2.0.6"
-        CURRENT_PROJECT_VERSION: "21"
+        CURRENT_PROJECT_VERSION: "22"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
   DeepL-oFMTests:
