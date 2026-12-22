@@ -64,6 +64,12 @@ const PUNCTUATION_FORMS: [(char, char); 7] = [
     ('\u{2026}', '\u{2026}'),
 ];
 
+/// Marks that end a sentence or a clause in Arabic script, Hindi, Burmese,
+/// Khmer and Tibetan. A translation that ends with one is already complete.
+const NATIVE_MARKS: [char; 13] = [
+    '؟', '،', '؛', '۔', '।', '॥', '။', '၊', '។', '៕', '៖', '།', '༎',
+];
+
 /// The half-width form of a punctuation mark, or `None` for other characters.
 fn plain_punctuation(character: char) -> Option<char> {
     match character {
@@ -251,7 +257,7 @@ impl TokenRestorer {
         let trimmed = translated.trim();
         let last = trimmed.chars().last();
         let present = last.and_then(plain_punctuation);
-        if present == Some(wanted) {
+        if present == Some(wanted) || last.is_some_and(|mark| NATIVE_MARKS.contains(&mark)) {
             return trimmed.to_string();
         }
         let body = match (last, present) {
@@ -350,6 +356,24 @@ mod tests {
         }
         for text in ["high/low-risk", "See example.com", "Привіт"] {
             assert!(!TokenRestorer::contains_only_protected_text(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn sentence_marks_of_other_scripts_are_not_doubled() {
+        for (source, translated) in [
+            ("How are you?", "كيف حالك؟"),
+            ("Hello,", "مرحبا،"),
+            ("It is.", "ہے۔"),
+            ("World.", "दुनिया।"),
+            ("World.", "ကမ္ဘာ။"),
+            ("World.", "ពិភពលោក។"),
+            ("World.", "འཛམ་གླིང།"),
+        ] {
+            assert_eq!(
+                TokenRestorer::preserve_trailing_punctuation(source, translated),
+                translated
+            );
         }
     }
 

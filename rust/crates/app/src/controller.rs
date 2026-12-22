@@ -1480,7 +1480,7 @@ impl AppController {
             );
         }
 
-        let backup = self.persist(&settings);
+        let saved = settings.try_save_to(&self.settings_path());
         {
             let mut guard = self
                 .inner
@@ -1490,10 +1490,19 @@ impl AppController {
             *guard = settings.clone();
         }
         self.show_settings(&settings);
-        self.report_backup(backup);
+        let outcome = match saved {
+            Ok(backup) => {
+                self.report_backup(backup);
+                Ok(())
+            }
+            Err(error) => {
+                warn!("cannot save the settings: {error}");
+                Err(t("The settings could not be saved.").to_string())
+            }
+        };
         self.set_hotkey_recording(false);
         self.check_connection();
-        Ok(())
+        outcome
     }
 
     /// [`Self::load_unread`] outside of a write.
@@ -5053,6 +5062,40 @@ mod audit_tests {
     }
 
     /// Another program held settings.json at launch and has let it go since.
+    #[cfg(unix)]
+    #[test]
+    fn settings_that_were_not_written_are_not_reported_as_saved() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = Fixture::new("unwritable-settings");
+        fixture.configure(NOWHERE, |settings| settings.temperature = 0.25);
+        let file = fixture.directory.join("settings.json");
+        let lock = |mode| {
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode))
+                .expect("permissions")
+        };
+        lock(0o000);
+        if std::fs::read(&file).is_ok() {
+            return; // root ignores the mode
+        }
+        let reopened = Fixture::open(fixture.directory.clone());
+        let mut fields = reopened.controller.settings_json();
+        fields["temperature"] = json!(0.9);
+        let error = reopened
+            .controller
+            .save_settings_json(&fields)
+            .expect_err("nothing was written");
+        assert!(error.contains("could not be saved"), "{error}");
+
+        lock(0o600);
+        fields["temperature"] = json!(0.8);
+        reopened
+            .controller
+            .save_settings_json(&fields)
+            .expect("saved");
+        assert_eq!(AppSettings::load_from(&file).temperature, 0.8);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_settings_file_locked_at_launch_is_not_replaced_by_defaults() {

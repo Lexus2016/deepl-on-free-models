@@ -236,15 +236,19 @@ impl AppSettings {
     ///
     /// Returns the copy made of a file that could not be read.
     pub fn save_to(&self, path: &Path) -> Option<PathBuf> {
-        let document = self.to_json();
-        let text = match serde_json::to_string_pretty(&document) {
-            Ok(text) => text,
-            Err(error) => {
-                log::warn!("cannot prepare settings for {}: {error}", path.display());
-                return None;
-            }
-        };
-        let mut payload = text;
+        self.try_save_to(path).unwrap_or_else(|error| {
+            log::warn!("cannot save settings to {}: {error}", path.display());
+            None
+        })
+    }
+
+    /// Like [`Self::save_to`], for a caller that can tell the user.
+    ///
+    /// # Errors
+    ///
+    /// The file could not be written, or it is there and cannot be read.
+    pub fn try_save_to(&self, path: &Path) -> io::Result<Option<PathBuf>> {
+        let mut payload = serde_json::to_string_pretty(&self.to_json())?;
         payload.push('\n');
         // The defaults loaded in place of a file that could not be read must
         // not destroy it: keep the user's file next to the new one.
@@ -257,17 +261,12 @@ impl AppSettings {
                     kept = Some(backup);
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    log::warn!("not replacing unreadable settings: {error}");
-                    return None;
-                }
+                Err(error) => return Err(error),
             }
             unread_files().remove(path);
         }
-        if let Err(error) = write_atomic(path, &payload) {
-            log::warn!("cannot save settings to {}: {error}", path.display());
-        }
-        kept
+        write_atomic(path, &payload)?;
+        Ok(kept)
     }
 
     /// `%APPDATA%\DeepL-oFM\settings.json`, or the POSIX equivalent.

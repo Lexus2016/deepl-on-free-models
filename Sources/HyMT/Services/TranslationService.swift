@@ -637,6 +637,27 @@ final class TranslationService: @unchecked Sendable {
         try Task.checkCancellation()
         guard config.preferLocalTranslation == true, style == .auto, tone == .standard,
               (!respectMarkdown || !MarkdownDetector.contains(text)) else { return nil }
+        // Apple takes every line for a sentence of its own, so a sentence broken
+        // by line wraps has to be joined first, in documents as well.
+        // Apple вважає кожен рядок окремим реченням, тому розірвані речення спершу з'єднуємо.
+        if text.contains("\n") {
+            let blocks = TranslationBlock.blocks(from: TextChunker.chunks(from: text))
+            if blocks.contains(where: { $0.kind == .wrapped }) {
+                var result = String(text.prefix(while: \.isWhitespace))
+                for block in blocks {
+                    let lines = block.chunks.map(\.text), wrapped = block.kind == .wrapped
+                    guard let translated = try await localTranslation(
+                        text: lines.joined(separator: wrapped ? " " : "\n"), style: style, tone: tone, target: target,
+                        config: config, sourceLanguage: sourceLanguage, respectMarkdown: respectMarkdown
+                    ) else { return nil }
+                    let output = wrapped
+                        ? TranslationBlock.rewrap(translated, like: lines) : translated.components(separatedBy: "\n")
+                    guard output.count == lines.count else { return nil }
+                    for (chunk, line) in zip(block.chunks, output) { result += chunk.separatorBefore + line }
+                }
+                return result + String(text.reversed().prefix(while: \.isWhitespace).reversed())
+            }
+        }
         do {
             guard let answer = try await apple.translate(text, sourceLanguage?.code, target.code),
                   let result = Self.withLineBreaks(of: text, answer),

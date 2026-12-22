@@ -216,6 +216,34 @@ final class StabilityTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testAppleGetsWholeSentencesOfAWrappedDocument() async throws {
+        let paragraph = "Dies ist ein langer Satz, der in einer Datei nach siebzig Zeichen\numbrochen wurde und deshalb nur als Ganzes einen Sinn ergibt, weil\ndas Verb am Ende steht."
+        let answer = "This is a long sentence that was wrapped after seventy characters and makes sense only as a whole."
+        let asked = Asked()
+        let apple = AppleTranslationEngine(translate: { text, _, _ in
+            asked.add(text)
+            return text.contains("Milch") ? "Milk\n\nBread" : answer
+        })
+        let file = temporaryURL("txt")
+        try (paragraph + "\n\nMilch\nBrot\n").write(to: file, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = FileTranslationStore(service: service(apple: apple))
+        defer { store.reset() }
+        store.select(url: file, language: .en)
+        store.targetCode = "en"
+        store.translate(settings: settings("https://cloud.example.test"), language: .en)
+        try await wait { !store.isWorking }
+        // Paragraphs are translated side by side, so their order is open.
+        XCTAssertEqual(Set(asked.texts), [paragraph.replacingOccurrences(of: "\n", with: " "), "Milch\nBrot"])
+        XCTAssertEqual(asked.texts.count, 2)
+        XCTAssertEqual(ScriptedProvider.prompts.count, 0)
+        let lines = try String(contentsOf: XCTUnwrap(store.outputURL), encoding: .utf8).components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 7)
+        XCTAssertEqual(lines[0..<3].joined(separator: " "), answer)
+        XCTAssertEqual(Array(lines[3...]), ["", "Milk", "Bread", ""])
+    }
+
     func testTextAppleCanTranslateNeverReachesAProvider() async throws {
         let words = ["Milch": "Milk", "Brot": "Bread", "Butter": "Butter spread"]
         var local = config("https://cloud.example.test")
@@ -236,6 +264,16 @@ final class StabilityTests: XCTestCase {
         }
         XCTAssertEqual(TranslationService.withLineBreaks(of: "a\n\nb\nc", "x\n\ny\n\nz"), "x\n\ny\nz")
         XCTAssertNil(TranslationService.withLineBreaks(of: "a\nb", "x"))
+    }
+
+    func testSentenceMarksOfOtherScriptsAreNotDoubled() {
+        for (source, translated) in [
+            ("How are you?", "كيف حالك؟"), ("Hello,", "مرحبا،"), ("It is.", "ہے۔"), ("World.", "दुनिया।"),
+            ("World.", "ကမ္ဘာ။"), ("World.", "ពិភពលោក។"), ("World.", "འཛམ་གླིང།"), ("World.", "世界。")
+        ] {
+            XCTAssertEqual(TokenRestorer.preserveTrailingPunctuation(source: source, translated: translated), translated)
+        }
+        XCTAssertEqual(TokenRestorer.preserveTrailingPunctuation(source: "World.", translated: "สวัสดี"), "สวัสดี.")
     }
 
     func testTableCellsAreNotTakenForModelTokens() {
@@ -762,6 +800,13 @@ final class StabilityTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
     }
+}
+
+private final class Asked: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [String] = []
+    var texts: [String] { lock.withLock { list } }
+    func add(_ text: String) { lock.withLock { list.append(text) } }
 }
 
 @MainActor private final class TextBox: ObservableObject {

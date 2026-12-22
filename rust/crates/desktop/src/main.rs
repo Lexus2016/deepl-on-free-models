@@ -571,6 +571,9 @@ fn translate_tray(app: &tauri::AppHandle) {
 /// How soon a second quit means "yes, really".
 const QUIT_AGAIN: Duration = Duration::from_secs(10);
 
+/// A second click this soon is a double click, not an answer.
+const QUIT_DOUBLE_CLICK: Duration = Duration::from_secs(1);
+
 /// Holds a quit back once while a document would be lost.
 ///
 /// The window asks the user. A window that does not answer cannot keep the app
@@ -581,9 +584,17 @@ struct QuitGuard(Mutex<Option<Instant>>);
 impl QuitGuard {
     fn allows(&self, would_lose_work: bool, now: Instant) -> bool {
         let mut asked = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        let again = asked.is_some_and(|at| now.saturating_duration_since(at) < QUIT_AGAIN);
-        *asked = Some(now);
-        !would_lose_work || again
+        if !would_lose_work {
+            return true;
+        }
+        match asked.map(|at| now.saturating_duration_since(at)) {
+            Some(waited) if waited < QUIT_DOUBLE_CLICK => false,
+            Some(waited) if waited < QUIT_AGAIN => true,
+            _ => {
+                *asked = Some(now);
+                false
+            }
+        }
     }
 }
 
@@ -648,6 +659,8 @@ mod tests {
 
         let guard = QuitGuard::default();
         assert!(!guard.allows(true, start));
+        let double_click = start + Duration::from_millis(300);
+        assert!(!guard.allows(true, double_click), "nobody read it yet");
         assert!(!guard.allows(true, after(11)), "asked again after a while");
         assert!(guard.allows(true, after(15)), "the user insists");
 

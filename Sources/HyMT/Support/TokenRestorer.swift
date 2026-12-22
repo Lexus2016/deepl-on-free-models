@@ -69,8 +69,9 @@ enum TokenRestorer {
             return translated
         }
         let trimmed = translated.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Chinese and Japanese end a sentence with marks of their own.
-        if let last = trimmed.last, "。！？，、；：｡".contains(last) { return trimmed }
+        // Many scripts end a sentence with marks of their own: Chinese and
+        // Japanese, Arabic, Hindi, Burmese, Khmer, Tibetan and others.
+        if let last = trimmed.last, "。！？，、；：｡؟،؛۔।॥။၊។៕៖།༎".contains(last) { return trimmed }
         if let lastTranslated = trimmed.last, punctuation.contains(lastTranslated) {
             return String(trimmed.dropLast()) + String(lastSource)
         }
