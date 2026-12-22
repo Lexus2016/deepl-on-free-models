@@ -69,6 +69,7 @@ async fn translate(
             cancel,
             on_progress: None,
             on_partial: None,
+            fallback_shown: None,
         })
         .await
 }
@@ -93,6 +94,7 @@ async fn translate_observed(
             cancel: None,
             on_progress,
             on_partial,
+            fallback_shown: None,
         })
         .await
 }
@@ -470,6 +472,7 @@ async fn an_auto_source_language_is_not_prefixed() {
             cancel: None,
             on_progress: None,
             on_partial: None,
+            fallback_shown: None,
         })
         .await
         .expect("translated");
@@ -503,6 +506,7 @@ async fn a_short_question_keeps_the_selected_style_and_tone() {
             cancel: None,
             on_progress: None,
             on_partial: None,
+            fallback_shown: None,
         })
         .await
         .expect("translated");
@@ -546,6 +550,7 @@ async fn a_markdown_heading_keeps_the_heading_instruction_and_the_style() {
             cancel: None,
             on_progress: None,
             on_partial: None,
+            fallback_shown: None,
         })
         .await
         .expect("translated");
@@ -585,6 +590,7 @@ async fn an_explicit_source_language_is_prefixed() {
             cancel: None,
             on_progress: None,
             on_partial: None,
+            fallback_shown: None,
         })
         .await
         .expect("translated");
@@ -625,6 +631,7 @@ async fn a_detected_source_language_is_not_prefixed() {
             cancel: None,
             on_progress: None,
             on_partial: None,
+            fallback_shown: None,
         })
         .await
         .expect("translated");
@@ -660,6 +667,7 @@ async fn translate_gemma_uses_the_instruction_published_by_its_model_card() {
             cancel: None,
             on_progress: None,
             on_partial: None,
+            fallback_shown: None,
         })
         .await
         .expect("translated");
@@ -715,6 +723,7 @@ async fn the_prompt_preview_equals_the_first_engine_prompt() {
             cancel: None,
             on_progress: None,
             on_partial: None,
+            fallback_shown: None,
         })
         .await
         .expect("translated");
@@ -875,7 +884,7 @@ async fn empty_output_runs_the_retry_ladder_and_counts_a_warning() {
 
     let output = translate(
         &Translator::new(),
-        "Привіт.\nДругий рядочок.",
+        "Привіт.\n\nДругий рядочок.",
         &config,
         None,
         None,
@@ -901,27 +910,30 @@ async fn empty_output_runs_the_retry_ladder_and_counts_a_warning() {
     // The caller's configuration is never mutated by the retries.
     assert!((config.temperature - 0.7).abs() < 1e-6);
 
-    assert_eq!(output.text, "Привіт.\nSecond line.");
+    assert_eq!(output.text, "Привіт.\n\nSecond line.");
     assert_eq!(output.warnings, 1);
     assert!(!output.used_fallback);
 }
 
 #[tokio::test]
-async fn all_empty_blocks_return_the_source_with_a_warning() {
-    let server = FakeServer::start(|_| Reply::stream(vec![empty_done()])).await;
-    let output = translate(
+async fn a_text_without_a_single_translated_block_is_an_error() {
+    // The source text must never be presented as its own translation, neither
+    // as the result nor as a preview.
+    let server =
+        FakeServer::start(|_| Reply::stream(vec![ollama_frame("???"), empty_done()])).await;
+    let (on_partial, partials) = partial_log();
+    let error = translate_observed(
         &Translator::new(),
-        "Привіт.",
+        "Привіт.\n\nБувай.",
         &ollama_config(&server, "hy-mt2:7b"),
         None,
-        None,
+        Some(on_partial),
     )
     .await
-    .expect("translated");
+    .expect_err("nothing was translated");
 
-    assert_eq!(output.text, "Привіт.");
-    assert_eq!(output.warnings, 1);
-    assert!(!output.used_fallback);
+    assert_eq!(error.kind, ErrorKind::Empty);
+    assert_eq!(*partials.lock().expect("partials"), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -1076,7 +1088,7 @@ async fn an_over_budget_block_does_not_lose_the_rest_of_the_document() {
 
     let output = translate(
         &Translator::new(),
-        "Перший рядок.\nДругий рядок.",
+        "Перший рядок.\n\nДругий рядок.",
         &config,
         None,
         None,
@@ -1084,7 +1096,7 @@ async fn an_over_budget_block_does_not_lose_the_rest_of_the_document() {
     .await
     .expect("translated");
 
-    assert_eq!(output.text, "First line.\nSecond line.");
+    assert_eq!(output.text, "First line.\n\nSecond line.");
     assert_eq!(output.warnings, 0);
     assert_eq!(server.request_count(), 3);
     assert_eq!(server.requests()[1].body["options"]["temperature"], 0.3);
@@ -1371,6 +1383,7 @@ async fn cancellation_during_streaming_returns_quickly() {
                 cancel: Some(task_flag),
                 on_progress: None,
                 on_partial: None,
+                fallback_shown: None,
             })
             .await
     });
@@ -1692,6 +1705,7 @@ async fn cancellation_interrupts_a_stalled_request() {
                 cancel: Some(task_flag),
                 on_progress: None,
                 on_partial: None,
+                fallback_shown: None,
             })
             .await
     });
@@ -1742,22 +1756,29 @@ async fn a_failed_fallback_keeps_the_primary_partial_result() {
     assert_eq!(output.text, "First line.\nДругий рядок.");
     assert_eq!(output.warnings, 1);
     assert!(!output.used_fallback);
+    let reason = output.interrupted_by.expect("the reason it stopped");
+    assert_eq!(reason.kind, ErrorKind::Server);
 }
 
 #[tokio::test]
-async fn a_failed_fallback_keeps_a_degenerate_primary_result() {
-    let primary_server = FakeServer::start(|_| Reply::stream(vec![empty_done()])).await;
-    let fallback_server = FakeServer::start(|_| Reply::status(500)).await;
-    let primary = ollama_config(&primary_server, "primary");
-    let backup = ollama_config(&fallback_server, "backup");
+async fn both_backends_failing_reports_the_primary_error() {
+    // The source text used to come back as a finished translation.
+    let server = FakeServer::start(|_| Reply::status(500)).await;
+    let mut primary = ollama_config(&server, "primary");
+    primary.base_url = format!("http://{}", dead_address().await);
+    let backup = ollama_config(&server, "backup");
 
-    let output = translate(&Translator::new(), "Привіт.", &primary, Some(&backup), None)
-        .await
-        .expect("primary result");
+    let error = translate(
+        &Translator::new(),
+        "Привіт.\nБувай.",
+        &primary,
+        Some(&backup),
+        None,
+    )
+    .await
+    .expect_err("no translation exists");
 
-    assert_eq!(output.text, "Привіт.");
-    assert_eq!(output.warnings, 1);
-    assert!(!output.used_fallback);
+    assert_eq!(error.kind, ErrorKind::Connection);
 }
 
 #[tokio::test]
@@ -1780,8 +1801,8 @@ async fn an_identical_fallback_endpoint_is_not_retried() {
     assert_eq!(error.kind, ErrorKind::Server);
     assert_eq!(
         server.request_count(),
-        1,
-        "the same endpoint is not retried"
+        3,
+        "two retries, but no second round as a fallback"
     );
 }
 
@@ -1795,7 +1816,7 @@ async fn duplicate_prompts_are_sent_once() {
                   щоб увімкнути стильову драбину.";
     assert!(source.chars().count() > 80);
 
-    let output = Translator::new()
+    let error = Translator::new()
         .translate(TranslateRequest {
             text: source,
             source: language("uk"),
@@ -1808,11 +1829,12 @@ async fn duplicate_prompts_are_sent_once() {
             cancel: None,
             on_progress: None,
             on_partial: None,
+            fallback_shown: None,
         })
         .await
-        .expect("translated");
+        .expect_err("nothing was translated");
 
-    assert_eq!(output.warnings, 1);
+    assert_eq!(error.kind, ErrorKind::Empty);
     // [styled x3, plain x2] instead of [styled x3, natural x2, plain x2].
     assert_eq!(server.request_count(), 5);
 
@@ -1843,4 +1865,466 @@ async fn an_endless_line_is_rejected_instead_of_buffered() {
 
     assert_eq!(error.kind, ErrorKind::Unexpected);
     assert!(error.detail.contains("4 MiB"), "{}", error.detail);
+}
+
+// ------------------------------------------------- 11. December 2026 audit
+
+/// The line of the prompt after the instruction, i.e. the text to translate.
+fn prompt_text(request: &support::RecordedRequest) -> String {
+    let content = request.content();
+    content
+        .split_once("\n\n")
+        .map_or(content, |(_, text)| text)
+        .trim()
+        .to_string()
+}
+
+async fn translate_pair(
+    config: &BackendConfig,
+    text: &str,
+    target: &str,
+    one_request: bool,
+    on_partial: Option<PartialFn>,
+    cancel: Option<CancelFlag>,
+) -> Result<TranslationOutput, TranslationError> {
+    Translator::new()
+        .translate_text(
+            TranslateRequest {
+                text,
+                source: &LanguageTable::AUTO,
+                source_explicit: false,
+                target: language(target),
+                style: TranslationStyle::Auto,
+                tone: TranslationTone::Standard,
+                config,
+                fallback: None,
+                cancel,
+                on_progress: None,
+                on_partial,
+                fallback_shown: None,
+            },
+            one_request,
+        )
+        .await
+}
+
+/// The same vectors as `StabilityTests.testOrdinaryPhrasesAreNotMistaken…`.
+#[tokio::test]
+async fn ordinary_phrases_are_not_mistaken_for_model_chatter() {
+    for (source, target, answer) in [
+        (
+            "Рекомендую цей ресторан.",
+            "en",
+            "I recommend this restaurant.",
+        ),
+        ("Не можу прийти завтра.", "en", "I cannot come tomorrow."),
+        (
+            "Дайте знати, якщо щось зміниться.",
+            "en",
+            "Let me know if anything changes.",
+        ),
+        (
+            "Ich empfehle dieses Restaurant.",
+            "en",
+            "I recommend this restaurant.",
+        ),
+        (
+            "If you need to cancel, call support.",
+            "uk",
+            "Якщо вам потрібно скасувати, зателефонуйте в підтримку.",
+        ),
+        (
+            "Hopefully the parcel arrives today.",
+            "uk",
+            "Сподіваюся, посилка прийде сьогодні.",
+        ),
+        ("The kanji 猫 means cat.", "uk", "Кандзі 猫 означає «кіт»."),
+        (
+            "Das russische Wort «дача» ist bekannt.",
+            "en",
+            "The Russian word «дача» is well known.",
+        ),
+        (
+            "The Russian letter ы is hard to pronounce.",
+            "uk",
+            "Російську літеру ы важко вимовити.",
+        ),
+        (
+            "Das ist die Übersetzung des Textes.",
+            "uk",
+            "Це переклад тексту.",
+        ),
+        ("Of course, I will come.", "uk", "Звичайно, я прийду."),
+        ("Of course I will come.", "uk", "Звичайно, я прийду."),
+        ("Of course! I will come.", "uk", "Звичайно! Я прийду."),
+        ("Переклад: 5 сторінок.", "en", "Translation: 5 pages."),
+        ("GitHub", "uk", "GitHub"),
+        ("iPhone 15 Pro", "uk", "iPhone 15 Pro"),
+        ("Of course!", "uk", "Звичайно!"),
+        ("Sure.", "uk", "Звісно."),
+        ("Certo che vengo!", "uk", "Звісно! Прийду!"),
+        ("北京是中国的首都。", "ja", "北京は中国の首都です。"),
+        (
+            "This is a long sentence about the https://example.com/docs/start page, see the \
+             notes on example.com now.",
+            "zh",
+            "这是关于https://example.com/docs/start页面的长句子，请看example.com的说明。",
+        ),
+        ("| Name | Preis |", "en", "| Name | Price |"),
+    ] {
+        for one_request in [true, false] {
+            let server = FakeServer::start(move |_| {
+                Reply::stream(vec![ollama_frame(answer), ollama_done(1, 500_000_000)])
+            })
+            .await;
+            let config = ollama_config(&server, "hy-mt2:7b");
+            let output = translate_pair(&config, source, target, one_request, None, None)
+                .await
+                .unwrap_or_else(|error| panic!("{source}: {error}"));
+            assert_eq!(output.text, answer);
+            assert_eq!(output.warnings, 0, "{source}");
+            assert!(server.request_count() <= 2, "{source}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn adjacent_lines_share_a_request_and_fall_back_to_single_lines() {
+    let server = FakeServer::start(|_| {
+        Reply::stream(vec![
+            ollama_frame("Milk\nBread\nButter"),
+            ollama_done(1, 500_000_000),
+        ])
+    })
+    .await;
+    let config = ollama_config(&server, "hy-mt2:7b");
+    let output = translate_pair(&config, "Milch\nBrot\nButter", "en", false, None, None)
+        .await
+        .expect("translated");
+    assert_eq!(output.text, "Milk\nBread\nButter");
+    assert_eq!(server.request_count(), 1);
+
+    let server = FakeServer::start(|request| {
+        let answer = match prompt_text(request).as_str() {
+            "Milch" => "Milk",
+            "Brot" => "Bread",
+            "Butter" => "Butter",
+            _ => "Milk and bread with butter",
+        };
+        Reply::stream(vec![ollama_frame(answer), ollama_done(1, 500_000_000)])
+    })
+    .await;
+    let config = ollama_config(&server, "hy-mt2:7b");
+    let output = translate_pair(&config, "Milch\nBrot\nButter", "en", false, None, None)
+        .await
+        .expect("translated");
+    assert_eq!(output.text, "Milk\nBread\nButter");
+    assert_eq!(server.request_count(), 4);
+}
+
+#[tokio::test]
+async fn a_hard_wrapped_paragraph_is_one_request_and_keeps_its_lines() {
+    const ANSWER: &str = "This is a long sentence that was wrapped after seventy characters in an \
+                          email and only makes sense as a whole.";
+    let server = FakeServer::start(|_| {
+        Reply::stream(vec![ollama_frame(ANSWER), ollama_done(1, 500_000_000)])
+    })
+    .await;
+    let output = translate_pair(
+        &ollama_config(&server, "hy-mt2:7b"),
+        "Dies ist ein langer Satz, der in einer E-Mail nach siebzig Zeichen\n\
+         umbrochen wurde und deshalb nur als Ganzes einen Sinn ergibt, weil\n\
+         das Verb am Ende steht.",
+        "en",
+        false,
+        None,
+        None,
+    )
+    .await
+    .expect("translated");
+
+    assert_eq!(server.request_count(), 1);
+    assert!(server.requests()[0].content().contains("Zeichen umbrochen"));
+    assert_eq!(output.text.lines().count(), 3);
+    assert_eq!(output.text.replace('\n', " "), ANSWER);
+}
+
+#[tokio::test]
+async fn a_busy_provider_is_asked_again_after_the_time_it_names() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let server = FakeServer::start(move |_| match counter.fetch_add(1, Ordering::SeqCst) {
+        0 => Reply::status(429).header("Retry-After", "1"),
+        1 => Reply::status(503).header("Retry-After", "0"),
+        _ => Reply::stream(vec![ollama_frame("Hello."), ollama_done(1, 500_000_000)]),
+    })
+    .await;
+    let config = ollama_config(&server, "hy-mt2:7b");
+    let started = Instant::now();
+    let output = translate_pair(&config, "Привіт.", "en", true, None, None)
+        .await
+        .expect("translated");
+    assert_eq!(output.text, "Hello.");
+    assert!(started.elapsed() >= Duration::from_secs(1));
+
+    // A longer wait than half a minute is the user's decision.
+    let server = FakeServer::start(|_| Reply::status(429).header("Retry-After", "120")).await;
+    let config = ollama_config(&server, "hy-mt2:7b");
+    let started = Instant::now();
+    let error = translate_pair(&config, "Привіт.", "en", true, None, None)
+        .await
+        .expect_err("rate limit");
+    assert_eq!(error.kind, ErrorKind::RateLimit);
+    assert_eq!(server.request_count(), 1);
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[tokio::test]
+async fn a_broken_connection_is_repeated_only_before_text_was_shown() {
+    // The first answer ends without its terminal frame.
+    let respond = |calls: Arc<AtomicUsize>| {
+        move |_: &support::RecordedRequest| match calls.fetch_add(1, Ordering::SeqCst) {
+            0 => Reply::stream(vec![ollama_frame("Hel")]),
+            _ => Reply::stream(vec![ollama_frame("Hello."), ollama_done(1, 500_000_000)]),
+        }
+    };
+    let server = FakeServer::start(respond(Arc::default())).await;
+    let config = ollama_config(&server, "hy-mt2:7b");
+    let output = translate_pair(&config, "Привіт.", "en", false, None, None)
+        .await
+        .expect("the block is translated again");
+    assert_eq!(output.text, "Hello.");
+
+    let server = FakeServer::start(respond(Arc::default())).await;
+    let config = ollama_config(&server, "hy-mt2:7b");
+    let (on_partial, partials) = partial_log();
+    let output = translate_pair(&config, "Привіт.", "en", true, Some(on_partial), None)
+        .await
+        .expect("what the user has read");
+    assert_eq!(output.finished, "Hel");
+    assert_eq!(
+        output.interrupted_by.expect("the reason").kind,
+        ErrorKind::Interrupted
+    );
+    assert_eq!(*partials.lock().expect("partials"), vec!["Hel"]);
+    assert_eq!(server.request_count(), 1);
+}
+
+/// The model answers with the text of `answer`, or with `status`.
+async fn scripted(
+    answer: impl Fn(&str) -> Result<&'static str, u16> + Send + Sync + 'static,
+) -> FakeServer {
+    FakeServer::start(move |request| match answer(&prompt_text(request)) {
+        Ok(text) => Reply::stream(vec![ollama_frame(text), ollama_done(1, 500_000_000)]),
+        Err(status) => Reply::status(status),
+    })
+    .await
+}
+
+/// `StabilityTests.testAnUnchangedSentenceIsAskedForTwice`.
+#[tokio::test]
+async fn an_unchanged_sentence_is_asked_for_twice() {
+    const SOURCE: &str = "Bitte warten Sie einen Moment.";
+    for one_request in [true, false] {
+        let calls = AtomicUsize::new(0);
+        let server = scripted(move |_| {
+            Ok(match calls.fetch_add(1, Ordering::SeqCst) {
+                0 => SOURCE,
+                _ => "Please wait a moment.",
+            })
+        })
+        .await;
+        let config = ollama_config(&server, "hy-mt2:7b");
+        let output = translate_pair(&config, SOURCE, "en", one_request, None, None)
+            .await
+            .expect("translated");
+        assert_eq!(output.text, "Please wait a moment.");
+        let prompts: Vec<_> = server
+            .requests()
+            .iter()
+            .map(|r| r.content().to_string())
+            .collect();
+        assert_eq!(prompts.len(), 2);
+        assert_ne!(prompts[0], prompts[1], "another wording");
+    }
+}
+
+/// `StabilityTests.testListsAndFieldsAreNotJoinedIntoAParagraph`.
+#[tokio::test]
+async fn lists_and_fields_are_not_joined_into_a_paragraph() {
+    for text in [
+        "cat\nhippopotamus\nguide dog\nox",
+        "red wine\nextra virgin olive oil\nsalt\nground black pepper",
+        "name: John Smith\ncity: Paris\njob: software engineer",
+    ] {
+        let server = scripted(|_| Ok("один два три чотири п'ять")).await;
+        let config = ollama_config(&server, "hy-mt2:7b");
+        let _ = translate_pair(&config, text, "uk", false, None, None).await;
+        assert!(server.requests()[0].content().contains(text), "{text}");
+    }
+}
+
+/// `StabilityTests.testADoubtfulLineOfABlockIsTranslatedAlone`.
+#[tokio::test]
+async fn a_doubtful_line_of_a_block_is_translated_alone() {
+    for one_request in [true, false] {
+        let server = scripted(|text| {
+            Ok(match text {
+                "Settings" => "Налаштування",
+                "Contact Us" => "Зв'яжіться з нами",
+                _ => "Settings\nЗберегти файл зараз\nContact Us",
+            })
+        })
+        .await;
+        let config = ollama_config(&server, "hy-mt2:7b");
+        let source = "Settings\nSave file now\nContact Us";
+        let output = translate_pair(&config, source, "uk", one_request, None, None)
+            .await
+            .expect("translated");
+        assert_eq!(
+            output.text,
+            "Налаштування\nЗберегти файл зараз\nЗв'яжіться з нами"
+        );
+        assert_eq!(server.request_count(), 3);
+    }
+}
+
+/// `StabilityTests.testNumbersAndAddressesDoNotHideAFailure`.
+#[tokio::test]
+async fn numbers_and_addresses_do_not_hide_a_failure() {
+    let server = scripted(|_| Ok("???")).await;
+    let config = ollama_config(&server, "hy-mt2:7b");
+    let backup_server = scripted(|_| Ok("Good morning.")).await;
+    let backup = ollama_config(&backup_server, "backup");
+    for prefix in ["2024", "---", "https://example.com/a/b"] {
+        let text = format!("{prefix}\n\nGuten Morgen.");
+        let error = translate_pair(&config, &text, "uk", false, None, None)
+            .await
+            .expect_err(prefix);
+        assert_eq!(error.kind, ErrorKind::Empty);
+        let output = translate(&Translator::new(), &text, &config, Some(&backup), None)
+            .await
+            .expect("the backup");
+        assert!(output.used_fallback);
+    }
+
+    let before = server.request_count();
+    let text = "2024\n\nhttps://example.com/a/b";
+    for one_request in [true, false] {
+        let output = translate_pair(&config, text, "uk", one_request, None, None)
+            .await
+            .expect("nothing to translate");
+        assert_eq!(output.text, text);
+    }
+    assert_eq!(server.request_count(), before);
+}
+
+/// Text and label come from the backend that got further, and nothing the user
+/// has read disappears before there is more to read.
+#[tokio::test]
+async fn the_backend_that_got_further_provides_the_partial_result() {
+    const TEXT: &str = "Erster Absatz.\n\nZweiter Absatz.\n\nDritter Absatz.";
+    let reaches = |last: usize| {
+        move |text: &str| match text {
+            "Erster Absatz." if last >= 1 => Ok("First paragraph."),
+            "Zweiter Absatz." if last >= 2 => Ok("Second paragraph."),
+            _ => Err(400),
+        }
+    };
+    for (primary_reaches, backup_reaches, finished, used_fallback) in [
+        (2, 1, "First paragraph.\n\nSecond paragraph.", false),
+        (1, 0, "First paragraph.", false),
+        (1, 2, "First paragraph.\n\nSecond paragraph.", true),
+        (0, 1, "First paragraph.", true),
+    ] {
+        let primary_server = scripted(reaches(primary_reaches)).await;
+        let backup_server = scripted(reaches(backup_reaches)).await;
+        let (primary, backup) = (
+            ollama_config(&primary_server, "primary"),
+            ollama_config(&backup_server, "backup"),
+        );
+        let (on_partial, partials) = partial_log();
+        let output = Translator::new()
+            .translate(TranslateRequest {
+                text: TEXT,
+                source: &LanguageTable::AUTO,
+                source_explicit: false,
+                target: language("en"),
+                style: TranslationStyle::Auto,
+                tone: TranslationTone::Standard,
+                config: &primary,
+                fallback: Some(&backup),
+                cancel: None,
+                on_progress: None,
+                on_partial: Some(on_partial),
+                fallback_shown: None,
+            })
+            .await
+            .expect("the finished part");
+        assert_eq!(output.finished, finished);
+        assert!(output.text.starts_with(finished) && output.text.ends_with("Dritter Absatz."));
+        assert_eq!(output.used_fallback, used_fallback);
+        assert!(output.interrupted_by.is_some());
+        let partials = partials.lock().expect("partials");
+        assert!(
+            partials
+                .windows(2)
+                .all(|pair| pair[1].len() > pair[0].len()),
+            "{partials:?}"
+        );
+        assert_eq!(partials.last().map(String::as_str), Some(finished));
+    }
+}
+
+/// A reply to the whole text repeats the numbers and the code of the source.
+/// That is not a translation: the failure must still reach the fallback.
+#[tokio::test]
+async fn copied_numbers_and_code_do_not_hide_a_failure_of_the_whole_text() {
+    for neutral in ["2024", "https://example.com/a/b", "```\nlet a = 1;\n```"] {
+        let text = format!("{neutral}\n\nGuten Morgen.");
+        let server = FakeServer::start(move |request| {
+            let answer = if request.content().contains(neutral) {
+                format!("{neutral}\n\n???")
+            } else {
+                "???".to_string()
+            };
+            Reply::stream(vec![ollama_frame(&answer), ollama_done(1, 500_000_000)])
+        })
+        .await;
+        let config = ollama_config(&server, "hy-mt2:7b");
+        let error = translate_pair(&config, &text, "en", true, None, None)
+            .await
+            .expect_err(neutral);
+        assert_eq!(error.kind, ErrorKind::Empty);
+
+        let translated = format!("{neutral}\n\nGood morning.");
+        let answer = translated.clone();
+        let backup_server = FakeServer::start(move |_| {
+            Reply::stream(vec![ollama_frame(&answer), ollama_done(1, 500_000_000)])
+        })
+        .await;
+        let backup = ollama_config(&backup_server, "backup");
+        let output = Translator::new()
+            .translate_text(
+                TranslateRequest {
+                    text: &text,
+                    source: &LanguageTable::AUTO,
+                    source_explicit: false,
+                    target: language("en"),
+                    style: TranslationStyle::Auto,
+                    tone: TranslationTone::Standard,
+                    config: &config,
+                    fallback: Some(&backup),
+                    cancel: None,
+                    on_progress: None,
+                    on_partial: None,
+                    fallback_shown: None,
+                },
+                true,
+            )
+            .await
+            .expect("the fallback");
+        assert!(output.used_fallback, "{neutral}");
+        assert_eq!(output.text, translated);
+    }
 }

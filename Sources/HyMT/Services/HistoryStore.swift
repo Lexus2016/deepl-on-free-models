@@ -55,6 +55,7 @@ final class HistoryStore: ObservableObject {
     }
 
     func clear() {
+        disk.removeUnreadableCopy()
         update { entries in
             entries.removeAll()
             return true
@@ -92,13 +93,28 @@ private final class HistoryDisk: @unchecked Sendable {
             let folder = self.support.appendingPathComponent("DeepL-oFM", isDirectory: true)
             let file = folder.appendingPathComponent("history.json")
             do {
-                if self.entries == nil {
+                load: if self.entries == nil {
                     let legacy = self.support.appendingPathComponent("HyMT/history.json")
                     if FileManager.default.fileExists(atPath: file.path) {
-                        self.entries = try JSONDecoder().decode([HistoryEntry].self, from: Data(contentsOf: file))
+                        let data = try Data(contentsOf: file)
+                        do {
+                            self.entries = try JSONDecoder().decode([HistoryEntry].self, from: data)
+                        } catch {
+                            // A damaged file would block the history for good.
+                            // Set it aside and start a new one.
+                            failed = true
+                            try? FileManager.default.removeItem(at: self.unreadableCopy)
+                            try FileManager.default.moveItem(at: file, to: self.unreadableCopy)
+                            self.entries = []
+                        }
                     } else if FileManager.default.fileExists(atPath: legacy.path) {
                         let data = try Data(contentsOf: legacy)
-                        let history = try JSONDecoder().decode([HistoryEntry].self, from: data)
+                        // The old file stays where it is, so a damaged one can simply be skipped.
+                        guard let history = try? JSONDecoder().decode([HistoryEntry].self, from: data) else {
+                            failed = true
+                            self.entries = []
+                            break load
+                        }
                         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                         try data.write(to: file, options: .atomic)
                         self.entries = history
@@ -119,6 +135,14 @@ private final class HistoryDisk: @unchecked Sendable {
             let storageError = failed
             DispatchQueue.main.async { publish(snapshot, storageError) }
         }
+    }
+
+    private var unreadableCopy: URL {
+        support.appendingPathComponent("DeepL-oFM/history.damaged.json")
+    }
+
+    func removeUnreadableCopy() {
+        queue.async { try? FileManager.default.removeItem(at: self.unreadableCopy) }
     }
 
     func flush() {

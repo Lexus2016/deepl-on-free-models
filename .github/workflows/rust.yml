@@ -42,12 +42,24 @@ jobs:
           cargo fmt --all --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+      - name: Desktop shell tests
+        if: runner.os == 'Windows'
+        working-directory: rust
+        # The binary of tests/update_signature.rs has no Common Controls
+        # manifest and cannot start on Windows; the updater job checks
+        # signatures end to end instead.
+        run: cargo test --locked -p ofm-desktop --bins
       - name: Check localization and the desktop bridge
         if: runner.os == 'Linux'
         run: |
           python3 rust/scripts/gen_i18n.py --check
           python3 rust/scripts/check_i18n_keys.py
           python3 rust/scripts/check_shell_contract.py
+      - name: Test the interface in a browser
+        if: runner.os == 'Linux'
+        run: |
+          node --test rust/scripts/ui-tests/*.test.cjs
+          bash rust/ui/probe.sh
 
   installer:
     runs-on: windows-latest

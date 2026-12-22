@@ -8,13 +8,13 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-ofm-i18n = { path = "../i18n", version = "2.0.7" }
-ofm-text = { path = "../text", version = "2.0.7" }
-ofm-config = { path = "../config", version = "2.0.7" }
-ofm-net = { path = "../net", version = "2.0.7" }
-ofm-docs = { path = "../docs", version = "2.0.7" }
-ofm-store = { path = "../store", version = "2.0.7" }
-ofm-platform = { path = "../platform", version = "2.0.7" }
+ofm-i18n = { path = "../i18n", version = "2.0.10" }
+ofm-text = { path = "../text", version = "2.0.10" }
+ofm-config = { path = "../config", version = "2.0.10" }
+ofm-net = { path = "../net", version = "2.0.10" }
+ofm-docs = { path = "../docs", version = "2.0.10" }
+ofm-store = { path = "../store", version = "2.0.10" }
+ofm-platform = { path = "../platform", version = "2.0.10" }
 
 log.workspace = true
 serde.workspace = true

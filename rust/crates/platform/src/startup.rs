@@ -82,6 +82,9 @@ pub struct StartupLocation {
     /// backends. Empty when the platform did not report one.
     #[cfg_attr(windows, allow(dead_code))]
     root: PathBuf,
+    /// Not the real profile: login items of the running system stay untouched.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+    isolated: bool,
 }
 
 impl StartupLocation {
@@ -89,19 +92,27 @@ impl StartupLocation {
     pub fn new() -> Self {
         Self {
             root: home_directory(),
+            isolated: false,
         }
     }
 
     /// A location rooted at `root` instead of the user's home directory.
     ///
-    /// The Windows backend always writes the current user's registry, so `root`
-    /// only affects the macOS and Linux/Unix backends.
+    /// The registry of Windows and `launchctl` of macOS belong to the login
+    /// session, not to a directory, so there such a location is unsupported.
     pub fn with_root(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            isolated: true,
+        }
     }
 
     /// Current state, without creating or changing anything.
     pub fn status(&self) -> StartupStatus {
+        #[cfg(any(windows, target_os = "macos"))]
+        if self.isolated {
+            return StartupStatus::Unsupported;
+        }
         #[cfg(windows)]
         {
             windows::status()
@@ -122,6 +133,10 @@ impl StartupLocation {
 
     /// Register or unregister the current executable for login startup.
     pub fn set_enabled(&self, enabled: bool) -> Result<StartupStatus, StartupError> {
+        #[cfg(any(windows, target_os = "macos"))]
+        if self.isolated {
+            return Ok(StartupStatus::Unsupported);
+        }
         #[cfg(windows)]
         {
             windows::set_enabled(enabled)

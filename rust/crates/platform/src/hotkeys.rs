@@ -44,6 +44,10 @@ pub const WM_HOTKEY: u32 = 0x0312;
 pub const MESSAGE_UNSUPPORTED: &str = "Global shortcuts are only available on Windows and macOS.";
 /// Message key used when a combo lacks Ctrl/Alt or has an unknown key.
 pub const MESSAGE_INVALID: &str = "This shortcut needs Ctrl or Alt.";
+/// Message key used when the key itself cannot be registered.
+pub const MESSAGE_UNSUPPORTED_KEY: &str = "This key cannot be used in a global shortcut.";
+/// Message key used when both actions ask for the same combination.
+pub const MESSAGE_DUPLICATE: &str = "This shortcut is already used for the other action.";
 /// Message key used when the operating system refuses a registration.
 pub const MESSAGE_COULD_NOT_REGISTER: &str = "Could not register %@. The shortcut may be taken.";
 
@@ -176,8 +180,8 @@ fn shifted_virtual_key(character: char) -> Option<u32> {
 }
 
 /// Return `(virtual_key, needs_shift)` for a [`KeyCombo::key`] value.
-#[allow(dead_code)] // reference Win32 translation, exercised by the tests
-fn virtual_key(key: &str) -> (u32, bool) {
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn virtual_key(key: &str) -> (u32, bool) {
     let value = key.trim();
     if value.is_empty() {
         return (0, false);
@@ -257,113 +261,24 @@ fn modifiers_for(combo: &KeyCombo) -> Modifiers {
 
 /// Translate a [`KeyCombo::key`] value into a `global_hotkey` code.
 fn code_for(key: &str) -> Option<(Code, bool)> {
-    let value = key.trim();
-    if value.is_empty() {
-        return None;
-    }
-    let mut characters = value.chars();
-    let character = characters.next()?;
-    if characters.next().is_none() {
-        if character.is_ascii_alphabetic() {
-            return format!("Key{}", character.to_ascii_uppercase())
-                .parse()
-                .ok()
-                .map(|code| (code, false));
-        }
-        if character.is_ascii_digit() {
-            return format!("Digit{character}")
-                .parse()
-                .ok()
-                .map(|code| (code, false));
-        }
-        if let Some((name, shift)) = punctuation_code(character) {
-            return name.parse().ok().map(|code| (code, shift));
-        }
-        return None;
-    }
-    let lowered = value.to_ascii_lowercase();
-    let name = match lowered.as_str() {
-        "space" => "Space",
-        "tab" => "Tab",
-        "enter" | "return" => "Enter",
-        "escape" | "esc" => "Escape",
-        "backspace" => "Backspace",
-        "delete" | "del" => "Delete",
-        "insert" | "ins" => "Insert",
-        "home" => "Home",
-        "end" => "End",
-        "pageup" | "pgup" | "prior" => "PageUp",
-        "pagedown" | "pgdn" | "next" => "PageDown",
-        "left" => "ArrowLeft",
-        "up" => "ArrowUp",
-        "right" => "ArrowRight",
-        "down" => "ArrowDown",
-        "printscreen" | "print" => "PrintScreen",
-        "menu" => "ContextMenu",
-        "pause" => "Pause",
-        "capslock" => "CapsLock",
-        "numlock" => "NumLock",
-        "scrolllock" => "ScrollLock",
-        "plus" => "Equal",
-        "minus" => "Minus",
-        "comma" => "Comma",
-        "period" => "Period",
-        "slash" => "Slash",
-        "backslash" => "Backslash",
-        "semicolon" => "Semicolon",
-        "quote" => "Quote",
-        "grave" => "Backquote",
-        "bracketleft" => "BracketLeft",
-        "bracketright" => "BracketRight",
-        _ => {
-            let number = lowered.strip_prefix('f')?.parse::<u32>().ok()?;
-            if !(1..=24).contains(&number) {
-                return None;
-            }
-            return format!("F{number}").parse().ok().map(|code| (code, false));
-        }
-    };
-    let shift = matches!(lowered.as_str(), "plus");
+    let (name, shift) = ofm_config::key_code(key)?;
     name.parse().ok().map(|code| (code, shift))
 }
 
-fn punctuation_code(character: char) -> Option<(&'static str, bool)> {
-    let value = match character {
-        ';' => ("Semicolon", false),
-        '=' => ("Equal", false),
-        ',' => ("Comma", false),
-        '-' => ("Minus", false),
-        '.' => ("Period", false),
-        '/' => ("Slash", false),
-        '`' => ("Backquote", false),
-        '[' => ("BracketLeft", false),
-        '\\' => ("Backslash", false),
-        ']' => ("BracketRight", false),
-        '\'' => ("Quote", false),
-        '!' => ("Digit1", true),
-        '@' => ("Digit2", true),
-        '#' => ("Digit3", true),
-        '$' => ("Digit4", true),
-        '%' => ("Digit5", true),
-        '^' => ("Digit6", true),
-        '&' => ("Digit7", true),
-        '*' => ("Digit8", true),
-        '(' => ("Digit9", true),
-        ')' => ("Digit0", true),
-        ':' => ("Semicolon", true),
-        '+' => ("Equal", true),
-        '<' => ("Comma", true),
-        '_' => ("Minus", true),
-        '>' => ("Period", true),
-        '?' => ("Slash", true),
-        '~' => ("Backquote", true),
-        '{' => ("BracketLeft", true),
-        '|' => ("Backslash", true),
-        '}' => ("BracketRight", true),
-        '"' => ("Quote", true),
-        _ => return None,
+/// The combination the operating system is asked for, or why there is none.
+fn hotkey_for(combo: &KeyCombo) -> Result<HotKey, HotkeyError> {
+    if !combo.has_ctrl_or_alt() {
+        return Err(HotkeyError::new(MESSAGE_INVALID));
+    }
+    let Some((code, implied_shift)) = code_for(&combo.key) else {
+        log::warn!("unsupported hotkey key: {:?}", combo.key);
+        return Err(HotkeyError::new(MESSAGE_UNSUPPORTED_KEY));
     };
-    Some(value)
+    let mut modifiers = modifiers_for(combo);
+    if implied_shift {
+        modifiers |= Modifiers::SHIFT;
+    }
+    Ok(HotKey::new(Some(modifiers), code))
 }
 
 // --------------------------------------------------------------------------- //
@@ -484,18 +399,7 @@ impl HotkeyManager {
             });
             return Err(HotkeyError::new(MESSAGE_UNSUPPORTED));
         }
-        if !combo.is_valid() {
-            return Err(HotkeyError::new(MESSAGE_INVALID));
-        }
-        let Some((code, implied_shift)) = code_for(&combo.key) else {
-            log::warn!("unsupported hotkey key: {:?}", combo.key);
-            return Err(HotkeyError::new(MESSAGE_INVALID));
-        };
-        let mut modifiers = modifiers_for(combo);
-        if implied_shift {
-            modifiers |= Modifiers::SHIFT;
-        }
-        let hotkey = HotKey::new(Some(modifiers), code);
+        let hotkey = hotkey_for(combo)?;
 
         if self.registered.get(name) == Some(&hotkey) {
             return Ok(());
@@ -504,7 +408,11 @@ impl HotkeyManager {
             return Err(HotkeyError::new(MESSAGE_COULD_NOT_REGISTER));
         };
         if let Err(error) = manager.register(hotkey) {
-            log::warn!("could not register {} ({}): {error}", combo.display(), code);
+            log::warn!(
+                "could not register {} ({}): {error}",
+                combo.display(),
+                hotkey.key
+            );
             return Err(HotkeyError::new(MESSAGE_COULD_NOT_REGISTER));
         }
         self.remove_registration(name);
@@ -540,6 +448,11 @@ impl HotkeyManager {
             pressed.push(action);
         }
         pressed
+    }
+
+    /// Release the shortcut of `action`, if it has one.
+    pub fn unregister(&mut self, action: &str) {
+        self.remove_registration(action.trim());
     }
 
     fn remove_registration(&mut self, action: &str) {
@@ -608,6 +521,8 @@ const HEARTBEAT_TICKS: u64 = 5_000;
 pub trait HotkeyBackend {
     /// Register `action` for `combo`, preserving its existing binding on failure.
     fn register(&mut self, action: &str, combo: &KeyCombo) -> Result<(), HotkeyError>;
+    /// Release the binding of `action`, if there is one.
+    fn unregister(&mut self, action: &str);
     /// Actions pressed since the previous call.
     fn poll(&mut self) -> Vec<String>;
 }
@@ -615,6 +530,10 @@ pub trait HotkeyBackend {
 impl HotkeyBackend for HotkeyManager {
     fn register(&mut self, action: &str, combo: &KeyCombo) -> Result<(), HotkeyError> {
         HotkeyManager::register(self, action, combo)
+    }
+
+    fn unregister(&mut self, action: &str) {
+        HotkeyManager::unregister(self, action);
     }
 
     fn poll(&mut self) -> Vec<String> {
@@ -629,14 +548,112 @@ pub enum LoopExit {
     Stopped,
 }
 
-/// Clears the one-capture flag even when the worker unwinds.
+/// A pair of shortcuts to install.
+#[derive(Debug)]
+pub struct HotkeyChange {
+    /// Shortcut that translates the clipboard.
+    pub clipboard: KeyCombo,
+    /// Shortcut that translates the selection.
+    pub selection: KeyCombo,
+    /// Set when the user is waiting for the answer: the pair is then installed
+    /// completely or not at all, and the previous shortcuts keep working.
+    pub reply: Option<Sender<Result<(), String>>>,
+}
+
+impl From<(KeyCombo, KeyCombo)> for HotkeyChange {
+    fn from((clipboard, selection): (KeyCombo, KeyCombo)) -> Self {
+        Self {
+            clipboard,
+            selection,
+            reply: None,
+        }
+    }
+}
+
+/// Longest time one capture may keep the others out.
+///
+/// Reading the clipboard can block for as long as the program that owns it does
+/// not answer. After this time the capture is given up, so one frozen program
+/// cannot disable the shortcuts until the application is restarted.
+pub(crate) const CAPTURE_LIMIT: Duration = Duration::from_secs(8);
+
+/// Longest time the shortcuts stay released while the user records a new one.
+///
+/// The dialog ends the recording itself; this covers one that never does.
+const RECORDING_LIMIT: Duration = Duration::from_secs(60);
+
+/// What the shell asks the hotkey thread for.
+#[derive(Debug)]
+pub enum HotkeyRequest {
+    /// Install a pair of shortcuts.
+    Install(HotkeyChange),
+    /// Release the shortcuts while the user records a new combination, or take
+    /// them back. Windows never delivers a registered combination to a window,
+    /// so the recorder could not see the current ones.
+    Record {
+        /// Whether a recording starts or ends.
+        active: bool,
+        /// Answered when it is done.
+        reply: Option<Sender<()>>,
+    },
+}
+
+impl From<(KeyCombo, KeyCombo)> for HotkeyRequest {
+    fn from(pair: (KeyCombo, KeyCombo)) -> Self {
+        Self::Install(pair.into())
+    }
+}
+
+/// Lets one capture run at a time and forgets one that never ends.
+#[derive(Default)]
+pub(crate) struct CaptureGate {
+    running: Mutex<Option<Instant>>,
+}
+
+impl CaptureGate {
+    pub(crate) const fn new() -> Self {
+        Self {
+            running: Mutex::new(None),
+        }
+    }
+
+    /// Register a capture started at `now`, unless another one is running.
+    pub(crate) fn enter(&self, now: Instant) -> bool {
+        let mut running = self.lock();
+        if let Some(started) = *running {
+            if now.saturating_duration_since(started) < CAPTURE_LIMIT {
+                return false;
+            }
+            log::error!("giving up on a capture that did not finish in {CAPTURE_LIMIT:?}");
+        }
+        *running = Some(now);
+        true
+    }
+
+    /// End the capture started at `started`; a newer one keeps the gate.
+    pub(crate) fn leave(&self, started: Instant) {
+        let mut running = self.lock();
+        if *running == Some(started) {
+            *running = None;
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Instant>> {
+        self.running
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+}
+
+/// Opens the gate again even when the worker unwinds.
 struct CaptureGuard {
-    active: Arc<AtomicBool>,
+    gate: Arc<CaptureGate>,
+    started: Instant,
 }
 
 impl Drop for CaptureGuard {
     fn drop(&mut self) {
-        self.active.store(false, Ordering::SeqCst);
+        self.gate.leave(self.started);
     }
 }
 
@@ -650,10 +667,14 @@ pub struct HotkeyLoop<B, D, R> {
     backend: B,
     dispatch: Arc<D>,
     report: R,
+    /// The combination each action holds right now.
+    held: HashMap<&'static str, KeyCombo>,
     applied: Option<(KeyCombo, KeyCombo)>,
     /// The pair whose registration failed, and when, so it can be retried.
     last_attempt: Option<((KeyCombo, KeyCombo), Instant)>,
-    capture: Arc<AtomicBool>,
+    /// Since when the shortcuts are released for a recording.
+    recording: Option<Instant>,
+    capture: Arc<CaptureGate>,
 }
 
 impl<B, D, R> HotkeyLoop<B, D, R>
@@ -671,9 +692,11 @@ where
             backend,
             dispatch: Arc::new(dispatch),
             report,
+            held: HashMap::new(),
             applied: None,
             last_attempt: None,
-            capture: Arc::new(AtomicBool::new(false)),
+            recording: None,
+            capture: Arc::new(CaptureGate::new()),
         }
     }
 
@@ -681,11 +704,11 @@ where
     ///
     /// Returns `false` when the settings channel is closed; the loop keeps
     /// polling presses in that case, it only loses the ability to re-register.
-    pub fn tick(&mut self, changes: &Receiver<(KeyCombo, KeyCombo)>) -> bool {
+    pub fn tick(&mut self, changes: &Receiver<HotkeyRequest>) -> bool {
         let mut connected = true;
         loop {
             match changes.try_recv() {
-                Ok((clipboard, selection)) => self.apply(&clipboard, &selection),
+                Ok(request) => self.answer(request, Instant::now()),
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     connected = false;
@@ -693,9 +716,76 @@ where
                 }
             }
         }
+        self.keep_registered(Instant::now());
+        for action in self.backend.poll() {
+            self.start(action);
+        }
+        connected
+    }
+
+    fn answer(&mut self, request: HotkeyRequest, now: Instant) {
+        match request {
+            HotkeyRequest::Install(change) => {
+                let pair = (change.clipboard, change.selection);
+                // A settings event about something else does not end a recording.
+                if self.recording.is_some() && self.stored() != Some(&pair) {
+                    self.end_recording();
+                }
+                match change.reply {
+                    Some(reply) => {
+                        self.end_recording();
+                        let _ = reply.send(self.replace(&pair.0, &pair.1));
+                    }
+                    None if self.recording.is_none() => self.apply(&pair.0, &pair.1),
+                    None => {}
+                }
+            }
+            HotkeyRequest::Record { active, reply } => {
+                if active {
+                    log::info!("releasing the shortcuts while a new one is recorded");
+                    self.release("clipboard");
+                    self.release("selection");
+                    self.recording = Some(now);
+                } else {
+                    self.end_recording();
+                }
+                if let Some(reply) = reply {
+                    let _ = reply.send(());
+                }
+            }
+        }
+    }
+
+    /// The pair of the settings, whether or not all of it is registered.
+    fn stored(&self) -> Option<&(KeyCombo, KeyCombo)> {
+        self.applied
+            .as_ref()
+            .or(self.last_attempt.as_ref().map(|(pair, _)| pair))
+    }
+
+    /// Take the shortcuts back after a recording.
+    fn end_recording(&mut self) {
+        if self.recording.take().is_none() {
+            return;
+        }
+        if let Some((clipboard, selection)) = self.stored().cloned() {
+            self.applied = None;
+            self.apply(&clipboard, &selection);
+        }
+    }
+
+    /// End a forgotten recording and retry what could not be registered.
+    fn keep_registered(&mut self, now: Instant) {
+        if let Some(since) = self.recording {
+            if now.saturating_duration_since(since) < RECORDING_LIMIT {
+                return;
+            }
+            log::warn!("the recording of a shortcut was not finished; restoring the shortcuts");
+            self.end_recording();
+        }
         // Retry a pair that could not be registered, roughly twice a minute.
         if let Some((pair, failed_at)) = &self.last_attempt {
-            if retry_due(*failed_at, Instant::now()) {
+            if retry_due(*failed_at, now) {
                 let (clipboard, selection) = pair.clone();
                 log::info!(
                     "retrying the hotkey registration: {} and {}",
@@ -706,13 +796,9 @@ where
                 self.apply(&clipboard, &selection);
             }
         }
-        for action in self.backend.poll() {
-            self.start(action);
-        }
-        connected
     }
 
-    /// Register a new pair, unless it is the one already applied.
+    /// Register as much of a stored pair as possible.
     fn apply(&mut self, clipboard: &KeyCombo, selection: &KeyCombo) {
         let pair = (clipboard.clone(), selection.clone());
         if self.applied.as_ref() == Some(&pair) {
@@ -723,23 +809,17 @@ where
             return;
         }
 
-        // Never trade a working registration for one that cannot exist. A
-        // settings event carrying an empty combo would otherwise unregister both
-        // shortcuts and fail to install replacements, leaving the application
-        // without any until it is restarted.
-        if !clipboard.is_valid() || !selection.is_valid() {
-            log::warn!(
-                "hotkey combinations are not registrable (clipboard {}, selection {}); \
-                 keeping the existing registration",
-                clipboard.display(),
-                selection.display()
-            );
+        // Never trade a working registration for an empty one. A settings event
+        // carrying no combination would otherwise unregister both shortcuts and
+        // leave the application without any until it is restarted.
+        if clipboard.key.is_empty() || selection.key.is_empty() {
+            log::warn!("empty hotkey combination; keeping the existing registration");
             return;
         }
 
-        let mut registered = true;
-        for (action, combo) in [("clipboard", clipboard), ("selection", selection)] {
-            let result = self.backend.register(action, combo);
+        let results = self.register_pair(clipboard, selection);
+        let registered = results.iter().all(|(_, _, result)| result.is_ok());
+        for (action, combo, result) in results {
             match &result {
                 Ok(()) => log::info!("registered the {action} shortcut: {}", combo.display()),
                 Err(error) => log::warn!(
@@ -747,8 +827,7 @@ where
                     combo.display()
                 ),
             }
-            registered &= result.is_ok();
-            (self.report)(action, combo, result);
+            (self.report)(action, &combo, result);
         }
         // A failed attempt leaves `applied` empty, so the same pair is retried
         // on the next settings event - but that event may never come, and the
@@ -763,17 +842,126 @@ where
         }
     }
 
+    /// Install a pair the user has just chosen, or change nothing at all.
+    ///
+    /// Only a shortcut that was changed can be refused. One that stays and that
+    /// another program holds does not work either way, and it is retried.
+    fn replace(&mut self, clipboard: &KeyCombo, selection: &KeyCombo) -> Result<(), String> {
+        let before = self.held.clone();
+        let changed = |action: &str, combo: &KeyCombo| {
+            self.stored().is_none_or(|(clipboard, selection)| {
+                combo
+                    != if action == "clipboard" {
+                        clipboard
+                    } else {
+                        selection
+                    }
+            })
+        };
+        let changes = [
+            changed("clipboard", clipboard),
+            changed("selection", selection),
+        ];
+        let results = self.register_pair(clipboard, selection);
+        let failure = results
+            .iter()
+            .zip(changes)
+            .find_map(|((_, combo, result), changed)| {
+                let error = result.as_ref().err()?;
+                (changed || error.message_key == MESSAGE_DUPLICATE)
+                    .then(|| error.message_with(&combo.display()))
+            });
+        if let Some(message) = failure {
+            log::warn!("keeping the previous shortcuts: {message}");
+            for (action, _, _) in &results {
+                if self.held.get(action) != before.get(action) {
+                    self.release(action);
+                }
+            }
+            for (action, combo) in &before {
+                if let Err(error) = self.hold(action, combo) {
+                    log::error!("could not restore the {action} shortcut: {error}");
+                    // The timer brings it back once the combination is free.
+                    self.last_attempt = self
+                        .applied
+                        .take()
+                        .map(|pair| (pair, Instant::now()))
+                        .or(self.last_attempt.take());
+                }
+            }
+            return Err(message);
+        }
+        let complete = results.iter().all(|(_, _, result)| result.is_ok());
+        for (action, combo, result) in results {
+            (self.report)(action, &combo, result);
+        }
+        let pair = (clipboard.clone(), selection.clone());
+        if complete {
+            self.applied = Some(pair);
+            self.last_attempt = None;
+        } else {
+            self.applied = None;
+            self.last_attempt = Some((pair, Instant::now()));
+        }
+        Ok(())
+    }
+
+    /// Register both actions, first releasing what one takes from the other.
+    ///
+    /// The operating system refuses a combination this process still holds, so
+    /// exchanging the two shortcuts needs both old ones released first. Other
+    /// changes keep the old binding until the new one is in place.
+    fn register_pair(
+        &mut self,
+        clipboard: &KeyCombo,
+        selection: &KeyCombo,
+    ) -> [(&'static str, KeyCombo, Result<(), HotkeyError>); 2] {
+        for (action, taken) in [("clipboard", selection), ("selection", clipboard)] {
+            let moves = |held: &KeyCombo| matches!((hotkey_for(held), hotkey_for(taken)), (Ok(held), Ok(taken)) if held == taken);
+            if self.held.get(action).is_some_and(moves) {
+                self.release(action);
+            }
+        }
+        let first = self.hold("clipboard", clipboard);
+        let duplicate = matches!((hotkey_for(clipboard), hotkey_for(selection)), (Ok(one), Ok(other)) if one == other);
+        let second = if duplicate {
+            Err(HotkeyError::new(MESSAGE_DUPLICATE))
+        } else {
+            self.hold("selection", selection)
+        };
+        [
+            ("clipboard", clipboard.clone(), first),
+            ("selection", selection.clone(), second),
+        ]
+    }
+
+    fn hold(&mut self, action: &'static str, combo: &KeyCombo) -> Result<(), HotkeyError> {
+        if self.held.get(action) == Some(combo) {
+            return Ok(());
+        }
+        self.backend.register(action, combo)?;
+        self.held.insert(action, combo.clone());
+        Ok(())
+    }
+
+    fn release(&mut self, action: &'static str) {
+        self.backend.unregister(action);
+        self.held.remove(action);
+    }
+
     /// Hand one action to its own worker thread.
     fn start(&mut self, action: String) {
         log::info!("global hotkey pressed: {action}");
-        if self.capture.swap(true, Ordering::SeqCst) {
+        let started = Instant::now();
+        if !self.capture.enter(started) {
             // A repeat while a capture is still running must not start a second
             // one: two captures fight over the clipboard and the source text.
             log::warn!("ignoring the {action} shortcut: the previous capture is still running");
             return;
         }
         let guard = CaptureGuard {
-            active: Arc::clone(&self.capture),
+            gate: Arc::clone(&self.capture),
+            started,
         };
         let dispatch = Arc::clone(&self.dispatch);
         let worker_action = action.clone();
@@ -797,7 +985,7 @@ where
 /// process, and any return is an error the caller must log.
 pub fn run_hotkey_loop<B, D, R>(
     backend: B,
-    changes: &Receiver<(KeyCombo, KeyCombo)>,
+    changes: &Receiver<HotkeyRequest>,
     dispatch: D,
     report: R,
     stop: Option<&AtomicBool>,
@@ -1018,6 +1206,23 @@ mod tests {
         manager.unregister_all();
     }
 
+    /// The shell shows these texts as they are.
+    #[test]
+    fn every_failure_is_translated() {
+        use ofm_i18n::{t_in, AppLanguage};
+        for key in [
+            MESSAGE_UNSUPPORTED,
+            MESSAGE_INVALID,
+            MESSAGE_UNSUPPORTED_KEY,
+            MESSAGE_DUPLICATE,
+            MESSAGE_COULD_NOT_REGISTER,
+        ] {
+            for language in [AppLanguage::Uk, AppLanguage::De, AppLanguage::Pl] {
+                assert_ne!(t_in(key, language), key, "{language:?}");
+            }
+        }
+    }
+
     #[test]
     fn error_message_contains_the_combo_display() {
         let error = HotkeyError::new(MESSAGE_COULD_NOT_REGISTER);
@@ -1047,6 +1252,10 @@ mod tests {
         /// How many upcoming registrations to refuse, to model a combination
         /// another process is holding.
         fail_next: Arc<AtomicUsize>,
+        /// What the operating system holds, by action.
+        bound: Arc<Mutex<HashMap<String, KeyCombo>>>,
+        /// Combinations another process holds.
+        taken: Vec<KeyCombo>,
     }
 
     impl FakeBackend {
@@ -1055,12 +1264,14 @@ mod tests {
                 pressed: Arc::new(Mutex::new(VecDeque::new())),
                 registrations: Arc::new(AtomicUsize::new(0)),
                 fail_next: Arc::new(AtomicUsize::new(0)),
+                bound: Arc::new(Mutex::new(HashMap::new())),
+                taken: Vec::new(),
             }
         }
     }
 
     impl HotkeyBackend for FakeBackend {
-        fn register(&mut self, _action: &str, _combo: &KeyCombo) -> Result<(), HotkeyError> {
+        fn register(&mut self, action: &str, combo: &KeyCombo) -> Result<(), HotkeyError> {
             self.registrations.fetch_add(1, Ordering::SeqCst);
             // Plain load-and-decrement: `fetch_update` is deprecated on newer
             // stable and `try_update` does not exist on 1.96, and this fake is
@@ -1069,7 +1280,22 @@ mod tests {
                 self.fail_next.fetch_sub(1, Ordering::SeqCst);
                 return Err(HotkeyError::new("This shortcut needs Ctrl or Alt."));
             }
+            hotkey_for(combo)?;
+            let mut bound = self.bound.lock().unwrap_or_else(|p| p.into_inner());
+            // `RegisterHotKey` refuses a combination that is already held, also
+            // by this process.
+            if self.taken.contains(combo) || bound.values().any(|held| held == combo) {
+                return Err(HotkeyError::new(MESSAGE_COULD_NOT_REGISTER));
+            }
+            bound.insert(action.to_string(), combo.clone());
             Ok(())
+        }
+
+        fn unregister(&mut self, action: &str) {
+            self.bound
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(action);
         }
 
         fn poll(&mut self) -> Vec<String> {
@@ -1101,15 +1327,15 @@ mod tests {
         let registrations = Arc::clone(&backend.registrations);
         let mut hotkeys = HotkeyLoop::new(backend, |_| {}, |_, _, _| {});
 
-        updates.send(default_pair()).expect("send settings");
+        updates.send(default_pair().into()).expect("send settings");
         assert!(hotkeys.tick(&changes));
         assert_eq!(registrations.load(Ordering::SeqCst), 2);
 
         // Two further events with the same combinations are what every
         // settings save emits; they must not touch the registration.
         registrations.store(0, Ordering::SeqCst);
-        updates.send(default_pair()).expect("send settings");
-        updates.send(default_pair()).expect("send settings");
+        updates.send(default_pair().into()).expect("send settings");
+        updates.send(default_pair().into()).expect("send settings");
         assert!(hotkeys.tick(&changes));
         assert_eq!(
             registrations.load(Ordering::SeqCst),
@@ -1129,12 +1355,12 @@ mod tests {
         let registrations = Arc::clone(&backend.registrations);
         let mut hotkeys = HotkeyLoop::new(backend, |_| {}, |_, _, _| {});
 
-        updates.send(default_pair()).expect("send settings");
+        updates.send(default_pair().into()).expect("send settings");
         assert!(hotkeys.tick(&changes));
         registrations.store(0, Ordering::SeqCst);
 
         updates
-            .send((KeyCombo::default(), KeyCombo::default()))
+            .send((KeyCombo::default(), KeyCombo::default()).into())
             .expect("send settings");
         assert!(hotkeys.tick(&changes));
         assert_eq!(
@@ -1156,7 +1382,7 @@ mod tests {
         backend.fail_next.store(2, Ordering::SeqCst);
         let mut hotkeys = HotkeyLoop::new(backend, |_| {}, |_, _, _| {});
 
-        updates.send(default_pair()).expect("send settings");
+        updates.send(default_pair().into()).expect("send settings");
         assert!(hotkeys.tick(&changes));
         assert!(
             hotkeys.applied.is_none(),
@@ -1178,22 +1404,273 @@ mod tests {
         let registrations = Arc::clone(&backend.registrations);
         let mut hotkeys = HotkeyLoop::new(backend, |_| {}, |_, _, _| {});
 
-        updates.send(default_pair()).expect("send settings");
+        updates.send(default_pair().into()).expect("send settings");
         assert!(hotkeys.tick(&changes));
         registrations.store(0, Ordering::SeqCst);
 
         let mut changed = KeyCombo::selection();
         changed.key = "f".to_string();
         updates
-            .send((KeyCombo::standard(), changed))
+            .send((KeyCombo::standard(), changed).into())
             .expect("send settings");
         assert!(hotkeys.tick(&changes));
-        assert_eq!(registrations.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            registrations.load(Ordering::SeqCst),
+            1,
+            "only the changed shortcut is registered again"
+        );
+    }
+
+    fn with_key(key: &str) -> KeyCombo {
+        combo(key, true, true, false, false)
+    }
+
+    /// Send a pair the user has chosen and return the answer.
+    fn choose<D, R>(
+        hotkeys: &mut HotkeyLoop<FakeBackend, D, R>,
+        clipboard: KeyCombo,
+        selection: KeyCombo,
+    ) -> Result<(), String>
+    where
+        D: Fn(&str) + Send + Sync + 'static,
+        R: FnMut(&str, &KeyCombo, Result<(), HotkeyError>),
+    {
+        let (updates, changes) = mpsc::channel();
+        let (reply, answer) = mpsc::channel();
+        updates
+            .send(HotkeyRequest::Install(HotkeyChange {
+                clipboard,
+                selection,
+                reply: Some(reply),
+            }))
+            .expect("send the change");
+        hotkeys.tick(&changes);
+        answer.recv().expect("an answer")
+    }
+
+    #[test]
+    fn exchanging_the_two_shortcuts_registers_both() {
+        let (updates, changes) = mpsc::channel();
+        let backend = FakeBackend::new();
+        let bound = Arc::clone(&backend.bound);
+        let mut hotkeys = HotkeyLoop::new(backend, |_| {}, |_, _, _| {});
+        updates
+            .send((with_key("t"), with_key("d")).into())
+            .expect("send");
+        hotkeys.tick(&changes);
+
+        // From the dialog, and back through a stored settings event.
+        assert_eq!(choose(&mut hotkeys, with_key("d"), with_key("t")), Ok(()));
+        let held = |action: &str| bound.lock().expect("bound").get(action).cloned();
+        assert_eq!(held("clipboard"), Some(with_key("d")));
+        assert_eq!(held("selection"), Some(with_key("t")));
+        updates
+            .send((with_key("t"), with_key("d")).into())
+            .expect("send");
+        hotkeys.tick(&changes);
+        assert_eq!(held("clipboard"), Some(with_key("t")));
+        assert_eq!(held("selection"), Some(with_key("d")));
+        assert!(hotkeys.last_attempt.is_none(), "nothing left to retry");
+    }
+
+    #[test]
+    fn a_refused_choice_keeps_the_previous_shortcuts() {
+        let (updates, changes) = mpsc::channel();
+        let mut backend = FakeBackend::new();
+        backend.taken.push(with_key("q"));
+        let bound = Arc::clone(&backend.bound);
+        let mut hotkeys = HotkeyLoop::new(backend, |_| {}, |_, _, _| {});
+        updates
+            .send((with_key("t"), with_key("d")).into())
+            .expect("send");
+        hotkeys.tick(&changes);
+        let before = bound.lock().expect("bound").clone();
+
+        // The first half would succeed, the second is taken by another process,
+        // cannot be mapped, or repeats the first.
+        for selection in ["q", "е", "x"] {
+            let error = choose(&mut hotkeys, with_key("x"), with_key(selection))
+                .expect_err("the pair must be refused");
+            assert!(!error.is_empty() && !error.contains("%@"), "{error}");
+            assert_eq!(*bound.lock().expect("bound"), before, "{selection}");
+        }
+        // The half that moves must come back as well.
+        assert!(choose(&mut hotkeys, with_key("d"), with_key("q")).is_err());
+        assert_eq!(*bound.lock().expect("bound"), before);
+        assert_eq!(hotkeys.applied, Some((with_key("t"), with_key("d"))));
+    }
+
+    #[test]
+    fn a_taken_shortcut_does_not_block_changing_the_other_one() {
+        let (updates, changes) = mpsc::channel();
+        let mut backend = FakeBackend::new();
+        backend.taken.push(with_key("t"));
+        let bound = Arc::clone(&backend.bound);
+        let mut hotkeys = HotkeyLoop::new(backend, |_| {}, |_, _, _| {});
+        updates
+            .send((with_key("t"), with_key("d")).into())
+            .expect("send");
+        hotkeys.tick(&changes);
+
+        assert_eq!(choose(&mut hotkeys, with_key("t"), with_key("k")), Ok(()));
+        let held = bound.lock().expect("bound").clone();
+        assert_eq!(held.get("selection"), Some(&with_key("k")));
+        assert!(!held.contains_key("clipboard"));
+        // The taken one is still wanted.
+        let wanted = (with_key("t"), with_key("k"));
+        assert_eq!(hotkeys.stored(), Some(&wanted));
+        assert!(hotkeys.last_attempt.is_some());
+        // A changed one that is taken is still refused.
+        assert!(choose(&mut hotkeys, with_key("k"), with_key("t")).is_err());
+        assert_eq!(hotkeys.stored(), Some(&wanted));
+        assert_eq!(*bound.lock().expect("bound"), held);
+    }
+
+    #[test]
+    fn a_recording_releases_the_shortcuts_and_always_ends() {
+        let backend = FakeBackend::new();
+        let bound = Arc::clone(&backend.bound);
+        let (updates, changes) = mpsc::channel::<HotkeyRequest>();
+        let mut hotkeys = HotkeyLoop::new(backend, |_| {}, |_, _, _| {});
+        let stored = (with_key("t"), with_key("d"));
+        updates.send(stored.clone().into()).expect("send");
+        hotkeys.tick(&changes);
+        let registered = bound.lock().expect("bound").clone();
+        assert_eq!(registered.len(), 2);
+        let held = || bound.lock().expect("bound").clone();
+        let record = |active| HotkeyRequest::Record {
+            active,
+            reply: None,
+        };
+        let start = Instant::now();
+
+        // Ended by the dialog; an unrelated settings event does not end it.
+        hotkeys.answer(record(true), start);
+        assert!(held().is_empty());
+        hotkeys.answer(stored.clone().into(), start);
+        hotkeys.keep_registered(start + Duration::from_secs(59));
+        assert!(held().is_empty(), "the recorder still needs every key");
+        hotkeys.answer(record(false), start);
+        assert_eq!(held(), registered);
+
+        // Forgotten.
+        hotkeys.answer(record(true), start);
+        hotkeys.keep_registered(start + RECORDING_LIMIT);
+        assert_eq!(held(), registered);
+
+        // Ended by saving the new pair, or by a refused one.
+        hotkeys.answer(record(true), start);
+        assert!(choose(&mut hotkeys, with_key("е"), with_key("d")).is_err());
+        assert_eq!(held(), registered);
+        hotkeys.answer(record(true), start);
+        assert_eq!(choose(&mut hotkeys, with_key("d"), with_key("t")), Ok(()));
+        assert_eq!(held().get("clipboard"), Some(&with_key("d")));
+        assert_eq!(held().get("selection"), Some(&with_key("t")));
+    }
+
+    #[test]
+    fn a_stored_pair_with_one_bad_half_still_registers_the_other() {
+        let (updates, changes) = mpsc::channel();
+        let backend = FakeBackend::new();
+        let bound = Arc::clone(&backend.bound);
+        let reports = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&reports);
+        let mut hotkeys = HotkeyLoop::new(
+            backend,
+            |_| {},
+            move |action: &str, _: &KeyCombo, result: Result<(), HotkeyError>| {
+                sink.lock()
+                    .expect("reports")
+                    .push((action.to_string(), result.err().map(|e| e.message_key)));
+            },
+        );
+        updates
+            .send((with_key("е"), with_key("d")).into())
+            .expect("send");
+        hotkeys.tick(&changes);
+        assert!(bound.lock().expect("bound").contains_key("selection"));
+        assert_eq!(
+            *reports.lock().expect("reports"),
+            vec![
+                ("clipboard".to_string(), Some(MESSAGE_UNSUPPORTED_KEY)),
+                ("selection".to_string(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_capture_that_never_ends_does_not_disable_the_shortcuts() {
+        let gate = CaptureGate::new();
+        let first = Instant::now();
+        assert!(gate.enter(first));
+        assert!(!gate.enter(first + Duration::from_secs(1)));
+        let second = first + CAPTURE_LIMIT;
+        assert!(gate.enter(second), "a stuck capture is given up");
+        // The stuck one ends late; the new capture keeps the gate.
+        gate.leave(first);
+        assert!(!gate.enter(second + Duration::from_secs(1)));
+        gate.leave(second);
+        assert!(gate.enter(second + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn every_known_key_maps_to_a_registrable_code() {
+        let named = [
+            "space",
+            "tab",
+            "enter",
+            "escape",
+            "backspace",
+            "delete",
+            "insert",
+            "home",
+            "end",
+            "pageup",
+            "pagedown",
+            "left",
+            "up",
+            "right",
+            "down",
+            "arrowleft",
+            "arrowup",
+            "arrowright",
+            "arrowdown",
+            "printscreen",
+            "menu",
+            "pause",
+            "capslock",
+            "numlock",
+            "scrolllock",
+            "plus",
+            "minus",
+            "comma",
+            "period",
+            "slash",
+            "backslash",
+            "semicolon",
+            "quote",
+            "grave",
+            "bracketleft",
+            "bracketright",
+            "f1",
+            "f24",
+            " ",
+        ];
+        let ascii = (b'!'..=b'~').map(|byte| char::from(byte).to_string());
+        for key in named
+            .iter()
+            .map(|key| key.to_string())
+            .chain(ascii)
+            .chain(["е".to_string()])
+        {
+            let combo = with_key(&key);
+            assert_eq!(combo.is_valid(), hotkey_for(&combo).is_ok(), "{key:?}");
+        }
     }
 
     #[test]
     fn a_panicking_capture_does_not_stop_later_presses() {
-        let (_updates, changes) = mpsc::channel();
+        let (_updates, changes) = mpsc::channel::<HotkeyRequest>();
         let backend = FakeBackend::new();
         let pressed = Arc::clone(&backend.pressed);
         let (started, events) = mpsc::channel();
@@ -1246,7 +1723,7 @@ mod tests {
 
     #[test]
     fn a_blocked_capture_skips_repeats_and_accepts_a_later_press() {
-        let (_updates, changes) = mpsc::channel();
+        let (_updates, changes) = mpsc::channel::<HotkeyRequest>();
         let backend = FakeBackend::new();
         let pressed = Arc::clone(&backend.pressed);
         let (started, events) = mpsc::channel();

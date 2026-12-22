@@ -30,13 +30,16 @@ use fancy_regex::Regex;
 /// bare-domain and `owner/model` alternatives so the longest technical token
 /// wins. The trailing lookahead allows a sentence period: `Hy-MT2.` at the end
 /// of a sentence is the same protected token as `Hy-MT2 ` in the middle; the
-/// dot is not part of the token and stays in the translation.
+/// dot is not part of the token and stays in the translation. An address stops
+/// before scripts written without spaces: in "关于https://a.b/c页面" the word
+/// after it is not part of the URL.
 const TOKEN_PATTERN: &str = concat!(
     r"(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})",
-    r#"|(?:https?://[^\s)\]>"']+)"#,
+    r#"|(?:https?://[^\s)\]>"'\u{0E00}-\u{0E7F}\u{2E80}-\u{9FFF}\u{AC00}-\u{D7AF}\u{FF00}-\u{FFEF}]+)"#,
     r"|(?:(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+",
     r"(?:com|ai|org|io|dev|net|app|co|ua|me|info|biz|xyz|tech|cloud|pro)",
-    r"\b(?:/[^\s)\]]*)?)",
+    r"(?![A-Za-z0-9_])",
+    r"(?:/[^\s)\]\u{0E00}-\u{0E7F}\u{2E80}-\u{9FFF}\u{AC00}-\u{D7AF}\u{FF00}-\u{FFEF}]*)?)",
     r"|(?:`[^`\n]+`)",
     r"|(?<![A-Za-z0-9._-])[A-Za-z0-9][A-Za-z0-9._-]*/",
     r"[A-Za-z0-9][A-Za-z0-9._:-]*(?![A-Za-z0-9_-])",
@@ -45,11 +48,49 @@ const TOKEN_PATTERN: &str = concat!(
 );
 
 /// Characters stripped from the end of a protected token.
-const TRAILING_PUNCTUATION: [char; 7] = ['.', ',', ';', ':', '!', '?', '\u{2026}'];
+const TRAILING_PUNCTUATION: [char; 15] = [
+    '.', ',', ';', ':', '!', '?', '\u{2026}', '。', '，', '、', '；', '：', '！', '？', '．',
+];
 
-/// Characters considered sentence punctuation by
+/// Sentence punctuation and its full-width form, used by
 /// [`TokenRestorer::preserve_trailing_punctuation`].
-const TRAILING_PUNCTUATION_LOOSE: [char; 7] = [':', ';', ',', '.', '!', '?', '\u{2026}'];
+const PUNCTUATION_FORMS: [(char, char); 7] = [
+    ('.', '。'),
+    (',', '，'),
+    (';', '；'),
+    (':', '：'),
+    ('!', '！'),
+    ('?', '？'),
+    ('\u{2026}', '\u{2026}'),
+];
+
+/// Marks that end a sentence or a clause in Arabic script, Hindi, Burmese,
+/// Khmer and Tibetan. A translation that ends with one is already complete.
+const NATIVE_MARKS: [char; 13] = [
+    '؟', '،', '؛', '۔', '।', '॥', '။', '၊', '។', '៕', '៖', '།', '༎',
+];
+
+/// The half-width form of a punctuation mark, or `None` for other characters.
+fn plain_punctuation(character: char) -> Option<char> {
+    match character {
+        '、' => Some(','),
+        '．' => Some('.'),
+        _ => PUNCTUATION_FORMS
+            .iter()
+            .find(|(half, full)| character == *half || character == *full)
+            .map(|(half, _)| *half),
+    }
+}
+
+/// Whether Chinese or Japanese is written up to the end of `text`.
+fn ends_with_cjk(text: &str) -> bool {
+    text.chars()
+        .rev()
+        .find(|character| character.is_alphanumeric())
+        .is_some_and(|character| {
+            matches!(character as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF)
+        })
+}
 
 static TOKEN_REGEX: OnceLock<Option<Regex>> = OnceLock::new();
 
@@ -144,6 +185,26 @@ fn matches(text: &str) -> Vec<ProtectedToken> {
 pub struct TokenRestorer;
 
 impl TokenRestorer {
+    /// Whether `text` is only numbers, signs, addresses and ids.
+    ///
+    /// There is nothing to translate in it.
+    pub fn contains_only_protected_text(text: &str) -> bool {
+        let mut rest: Vec<char> = text.chars().collect();
+        for found in matches(text).into_iter().rev() {
+            // A slash and a hyphen alone may still be prose: "high/low-risk".
+            let is_technical = found.token.starts_with('`')
+                || found.token.contains(['@', '.'])
+                || found.token.starts_with("http")
+                || found.token.chars().any(char::is_numeric);
+            if is_technical && found.end <= rest.len() {
+                rest.drain(found.start..found.end);
+            }
+        }
+        !rest
+            .into_iter()
+            .any(|character| character.is_alphabetic() && !character.is_numeric())
+    }
+
     /// Restore source token spellings in `translated`.
     ///
     /// Returns `None` when the number of protected tokens changed and not every
@@ -187,23 +248,31 @@ impl TokenRestorer {
         }
     }
 
-    /// Keep the source line's final punctuation on the translation.
+    /// Keep the source line's final punctuation on the translation, in the form
+    /// the script of the translation uses ("." or "。").
     pub fn preserve_trailing_punctuation(source: &str, translated: &str) -> String {
-        let source_trimmed = source.trim();
-        let Some(last_source) = source_trimmed.chars().last() else {
+        let Some(wanted) = source.trim().chars().last().and_then(plain_punctuation) else {
             return translated.to_string();
         };
-        if !TRAILING_PUNCTUATION_LOOSE.contains(&last_source) {
-            return translated.to_string();
-        }
         let trimmed = translated.trim();
-        match trimmed.chars().last() {
-            Some(last) if TRAILING_PUNCTUATION_LOOSE.contains(&last) => {
-                let cut = trimmed.len() - last.len_utf8();
-                format!("{}{}", &trimmed[..cut], last_source)
-            }
-            _ => format!("{trimmed}{last_source}"),
+        let last = trimmed.chars().last();
+        let present = last.and_then(plain_punctuation);
+        if present == Some(wanted) || last.is_some_and(|mark| NATIVE_MARKS.contains(&mark)) {
+            return trimmed.to_string();
         }
+        let body = match (last, present) {
+            (Some(last), Some(_)) => &trimmed[..trimmed.len() - last.len_utf8()],
+            _ => trimmed,
+        };
+        let full_width = ends_with_cjk(body);
+        let mark = PUNCTUATION_FORMS
+            .iter()
+            .find(|(half, _)| *half == wanted)
+            .map_or(
+                wanted,
+                |(half, full)| if full_width { *full } else { *half },
+            );
+        format!("{body}{mark}")
     }
 }
 
@@ -255,6 +324,82 @@ mod tests {
         assert_eq!(
             TokenRestorer::preserve_trailing_punctuation("Cloud providers:", "Cloud providers."),
             "Cloud providers:"
+        );
+    }
+
+    #[test]
+    fn text_after_an_address_survives() {
+        let source = "See https://example.com/docs/start and example.com now";
+        for translated in [
+            "关于https://example.com/docs/start页面，请看example.com的说明",
+            "これはhttps://example.com/docs/startのページと、example.comです",
+            "https://example.com/docs/start페이지와 example.com의 설명",
+            "หน้าhttps://example.com/docs/startนี้และexample.comนี้",
+        ] {
+            assert_eq!(
+                TokenRestorer::restore(source, translated).as_deref(),
+                Some(translated)
+            );
+        }
+    }
+
+    #[test]
+    fn numbers_and_addresses_need_no_translation() {
+        for text in [
+            "2024",
+            "---",
+            "https://example.com/a/b",
+            "admin@example.com, 5",
+            "`a b c`",
+        ] {
+            assert!(TokenRestorer::contains_only_protected_text(text), "{text}");
+        }
+        for text in ["high/low-risk", "See example.com", "Привіт"] {
+            assert!(!TokenRestorer::contains_only_protected_text(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn sentence_marks_of_other_scripts_are_not_doubled() {
+        for (source, translated) in [
+            ("How are you?", "كيف حالك؟"),
+            ("Hello,", "مرحبا،"),
+            ("It is.", "ہے۔"),
+            ("World.", "दुनिया।"),
+            ("World.", "ကမ္ဘာ။"),
+            ("World.", "ពិភពលោក។"),
+            ("World.", "འཛམ་གླིང།"),
+        ] {
+            assert_eq!(
+                TokenRestorer::preserve_trailing_punctuation(source, translated),
+                translated
+            );
+        }
+    }
+
+    #[test]
+    fn full_width_punctuation_is_the_same_mark() {
+        for (source, translated, expected) in [
+            ("Good morning.", "早上好。", "早上好。"),
+            ("Good morning.", "早上好", "早上好。"),
+            ("Good morning!", "おはよう。", "おはよう！"),
+            ("Providers:", "提供商。", "提供商："),
+            ("早上好。", "Good morning.", "Good morning."),
+            ("早上好。", "Good morning", "Good morning."),
+            ("早上好！", "Good morning.", "Good morning!"),
+            ("Red, green,", "红色、绿色、", "红色、绿色、"),
+            ("Wait…", "等等…", "等等…"),
+            ("早上好", "Good morning.", "Good morning."),
+        ] {
+            assert_eq!(
+                TokenRestorer::preserve_trailing_punctuation(source, translated),
+                expected
+            );
+        }
+        assert_eq!(
+            TokenRestorer::restore("打开 https://example.com。", "Open https://example.com.")
+                .as_deref(),
+            Some("Open https://example.com.")
         );
     }
 

@@ -119,7 +119,19 @@ fn is_block_start(line: &str) -> bool {
 // Block parsing
 // --------------------------------------------------------------------------- //
 
+/// Deepest nesting of quotes and lists that is kept as structure; the text of
+/// deeper levels stays as it is. Parsing recurses per level, so a line of
+/// thousands of `>` would otherwise overflow the stack and end the process.
+const MAX_DEPTH: usize = 64;
+
 fn parse_blocks(lines: &[&str]) -> Vec<Block> {
+    parse_nested(lines, 0)
+}
+
+fn parse_nested(lines: &[&str], depth: usize) -> Vec<Block> {
+    if depth > MAX_DEPTH {
+        return vec![Block::Paragraph(lines.join("\n"))];
+    }
     let mut blocks = Vec::new();
     let mut index = 0usize;
     while index < lines.len() {
@@ -165,11 +177,13 @@ fn parse_blocks(lines: &[&str]) -> Vec<Block> {
                 quoted.push(inner);
                 index += 1;
             }
-            blocks.push(Block::Quote(parse_blocks(&quoted)));
+            blocks.push(Block::Quote(parse_nested(&quoted, depth + 1)));
             continue;
         }
         if let Some((indent, ordered, _, number)) = list_marker(line) {
-            blocks.push(parse_list(lines, &mut index, indent, ordered, number));
+            blocks.push(parse_list(
+                lines, &mut index, indent, ordered, number, depth,
+            ));
             continue;
         }
 
@@ -198,6 +212,7 @@ fn parse_list(
     base_indent: usize,
     ordered: bool,
     first_number: i64,
+    depth: usize,
 ) -> Block {
     let mut items: Vec<ListItem> = Vec::new();
     while *index < lines.len() {
@@ -225,7 +240,7 @@ fn parse_list(
         }
         items.push(ListItem {
             number: if ordered { Some(number) } else { None },
-            blocks: parse_blocks(&item_lines),
+            blocks: parse_nested(&item_lines, depth + 1),
         });
     }
     Block::List {
@@ -814,5 +829,22 @@ mod tests {
     fn plain_strips_images_and_escapes() {
         assert_eq!(to_plain("![Pic](https://example.com/a.png)"), "Pic");
         assert_eq!(to_plain(r"\*not emphasis\*"), "*not emphasis*");
+    }
+
+    #[test]
+    fn absurd_nesting_does_not_overflow_the_stack() {
+        for marker in ["> ", ">", "- "] {
+            let source = format!("{}end", marker.repeat(50_000));
+            assert!(to_html(&source).contains("end"), "{marker:?}");
+            assert!(to_plain(&source).contains("end"), "{marker:?}");
+        }
+    }
+
+    /// The release build must unwind: the capture guard and the callback guards
+    /// rely on it, and an abort would close the app on any panic.
+    #[test]
+    fn the_release_profile_unwinds() {
+        let manifest = include_str!("../../../Cargo.toml");
+        assert!(!manifest.contains("panic = \"abort\""));
     }
 }

@@ -735,7 +735,7 @@ struct SettingsView: View {
                         ), defaultCombo: .standard, language: language)
                         Text(app.hotKeyMessage)
                             .font(.system(size: 11.5))
-                            .foregroundStyle(app.hotKeyActive ? Theme.success : Theme.danger)
+                            .foregroundStyle(app.hotKeyRefused ? Theme.danger : Theme.success)
                     }
                 }
 
@@ -747,7 +747,7 @@ struct SettingsView: View {
                         ), defaultCombo: .selection, language: language)
                         Text(app.selectionHotKeyMessage)
                             .font(.system(size: 11.5))
-                            .foregroundStyle(app.selectionHotKeyActive ? Theme.success : Theme.danger)
+                            .foregroundStyle(app.selectionHotKeyRefused ? Theme.danger : Theme.success)
                     }
                 }
 
@@ -1018,6 +1018,13 @@ struct HotKeyRecorder: View {
             }
         }
         .onDisappear { stop() }
+        // Another recorder, another window or another app takes over.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in stop() }
+        .onReceive(NotificationCenter.default.publisher(for: .hotKeyPressedWhileRecording)) { note in
+            guard recording else { return }
+            if let pressed = note.object as? KeyCombo { combo = pressed }
+            stop()
+        }
     }
 
     private var isDefaultCombo: Bool {
@@ -1026,7 +1033,10 @@ struct HotKeyRecorder: View {
 
     private func start() {
         guard !recording else { return }
+        // Only one field records at a time: the other one lets go.
+        NotificationCenter.default.post(name: .hotKeyPressedWhileRecording, object: nil)
         recording = true
+        HotKeyManager.isRecording = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if event.keyCode == UInt16(kVK_Escape) {
                 stop()
@@ -1047,6 +1057,7 @@ struct HotKeyRecorder: View {
     }
 
     private func stop() {
+        if recording { HotKeyManager.isRecording = false }
         recording = false
         if let monitor {
             NSEvent.removeMonitor(monitor)

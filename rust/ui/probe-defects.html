@@ -72,8 +72,10 @@
             // debounce can be proven and not merely inferred.
             var sent = [];
             var originalInvoke = mock.invoke.bind(mock);
+            var holdEcho = false;
             mock.invoke = function (name, args) {
               if (name === "set_source_text") sent.push(args && args.text);
+              if (name === "set_source_text" && holdEcho) return Promise.resolve(null);
               return originalInvoke(name, args);
             };
 
@@ -121,6 +123,7 @@
             );
 
             // A late echo of our own send must not clobber newer typing.
+            holdEcho = true;
             typeInto("first");
             await sleep(150);
             var beforeEcho = sent.length;
@@ -132,6 +135,7 @@
               input.value === "second, newer typing",
               { value: input.value, sent: sent.slice(beforeEcho) }
             );
+            holdEcho = false;
             await sleep(160);
 
             // -- Defect E: clearing a file job restores the drop zone ----------
@@ -310,6 +314,347 @@
               doc.getElementById("settingsDialog").open && !dialog.open &&
               doc.getElementById("promptTarget").value === "pl" &&
               doc.activeElement === doc.getElementById("promptTargetButton"));
+
+            // -- Regressions from the December 2026 audit -----------------------
+            const $ = (id) => doc.getElementById(id);
+            const calls = [];
+            const loggedInvoke = mock.invoke;
+            mock.invoke = (name, args) => {
+              calls.push({ name: name, args: JSON.parse(JSON.stringify(args || {})) });
+              return loggedInvoke(name, args);
+            };
+            const called = (name) => calls.filter((call) => call.name === name);
+            const callNames = () => calls.map((call) => call.name);
+            const settingsDialog = $("settingsDialog");
+            const confirmDialog = $("confirmDialog");
+            const keydown = (code, key, modifiers) =>
+              (doc.activeElement || doc.body).dispatchEvent(new win.KeyboardEvent("keydown",
+                Object.assign({ key: key, code: code, bubbles: true, cancelable: true }, modifiers)));
+            const ctrlAlt = { ctrlKey: true, altKey: true };
+            const click = (id) => { $(id).focus(); $(id).click(); };
+            const pointer = (element, type) =>
+              element.dispatchEvent(new win.PointerEvent(type, { bubbles: true }));
+            const setValue = (id, value) => {
+              $(id).value = value;
+              $(id).dispatchEvent(new win.Event("input", { bubbles: true }));
+            };
+
+            // Closing an untouched form saves nothing; an edited one asks.
+            click("settingsCancel");
+            await sleep(60);
+            check("Cancel without edits closes Settings and saves nothing",
+              !settingsDialog.open && !confirmDialog.open && called("save_settings").length === 0);
+            click("settingsBtn");
+            setValue("baseUrlInput", "http://10.0.0.1:11434");
+            pointer($("baseUrlInput"), "pointerdown");
+            settingsDialog.click();
+            await sleep(30);
+            check("a drag that began inside does not close Settings", settingsDialog.open && !confirmDialog.open);
+            keydown("Escape", "Escape");
+            await sleep(30);
+            check("Escape asks before dropping unsaved changes", settingsDialog.open && confirmDialog.open);
+            click("confirmCancel");
+            await sleep(30);
+            check("declining keeps the form and the edit",
+              settingsDialog.open && $("baseUrlInput").value === "http://10.0.0.1:11434");
+            pointer(settingsDialog, "pointerdown");
+            settingsDialog.click();
+            await sleep(30);
+            click("confirmOk");
+            await sleep(60);
+            check("agreeing closes Settings without saving",
+              !settingsDialog.open && called("save_settings").length === 0);
+
+            // The recorder.
+            click("settingsBtn");
+            click("settingsTab-hotkeys");
+            const originalHotkey = $("hotkeyStandard").textContent;
+            const recording = () => called("set_hotkey_recording").map((call) => call.args.active);
+            click("hotkeyStandard");
+            await sleep(20);
+            check("the core releases its shortcuts before the recorder listens",
+              recording().join() === "true", recording());
+            keydown("Numpad1", "1", ctrlAlt);
+            check("a key the core cannot register is refused with a reason",
+              !$("hotkeyError").hidden && $("hotkeyStandard").classList.contains("is-capturing"));
+            click("hotkeySelection");
+            await sleep(20);
+            check("moving to the other field releases them again",
+              recording().join() === "true,false,true", recording());
+            check("starting the other field stops the first recording",
+              $("hotkeyStandard").textContent === originalHotkey &&
+              !$("hotkeyStandard").classList.contains("is-capturing"));
+            keydown("Semicolon", "ö", ctrlAlt);
+            check("a German letter on a punctuation key is refused with a reason",
+              !$("hotkeyError").hidden && $("hotkeySelection").classList.contains("is-capturing"));
+            $("settingsSave").focus();
+            await sleep(20);
+            check("leaving the field stops the recording and restores the shortcuts",
+              !$("hotkeySelection").classList.contains("is-capturing") && $("hotkeyError").hidden &&
+              recording().pop() === false);
+
+            // `pressGlobal` hands a registered combination to the shell, as Windows does.
+            const selectionBefore = $("hotkeySelection").textContent;
+            click("hotkeySelection");
+            await sleep(20);
+            mock.pressGlobal("KeyT", "t");
+            await sleep(20);
+            check("the combination of the other action swaps the two",
+              settingsDialog.open && $("hotkeySelection").textContent === originalHotkey &&
+              $("hotkeyStandard").textContent === selectionBefore &&
+              $("toastRegion").textContent.includes("The two shortcuts were swapped."));
+            click("resetHotkey");
+            check("Reset swaps back instead of leaving a duplicate",
+              $("hotkeyStandard").textContent === originalHotkey &&
+              $("hotkeySelection").textContent === selectionBefore);
+            click("hotkeyStandard");
+            $("settingsSave").focus();
+            await sleep(20);
+            const shown = $("hotkeyStandard").textContent;
+            keydown("KeyJ", "j", ctrlAlt);
+            check("a recording that ended before the core answered stays ended",
+              recording().pop() === false && $("hotkeyStandard").textContent === shown);
+            click("hotkeyStandard");
+            await sleep(20);
+            keydown("KeyK", "л", ctrlAlt);
+            click("settingsSave");
+            await waitFor(() => !settingsDialog.open, 2000, "Settings to save");
+            const saved = called("save_settings").pop().args.settings;
+            check("a recorded shortcut reaches the core with its key and modifiers",
+              saved.hotKey.key === "k" && saved.hotKey.ctrl && saved.hotKey.alt &&
+              mock.getState().settings.hotKey.key === "k", saved.hotKey);
+            check("Settings does not send choices the Translate tab owns",
+              !["lastStyle", "lastTone", "lastSourceCode", "lastTargetCode", "resultView"].some((key) => key in saved),
+              Object.keys(saved));
+            click("settingsBtn");
+            click("settingsTab-hotkeys");
+            click("hotkeyStandard");
+            await sleep(20);
+            settingsDialog.close();
+            await sleep(60);
+            check("closing Settings while recording restores the shortcuts", recording().pop() === false);
+            input.focus();
+            check("closing Settings while recording gives the keyboard back",
+              input.dispatchEvent(new win.KeyboardEvent("keydown",
+                { key: "a", code: "KeyA", bubbles: true, cancelable: true })));
+
+            // A refused save stays visible inside the dialog.
+            click("settingsBtn");
+            setValue("temperatureRange", "0.3");
+            const acceptingInvoke = mock.invoke;
+            mock.invoke = (name, args) => name === "save_settings"
+              ? Promise.reject("Shortcut refused") : acceptingInvoke(name, args);
+            click("settingsSave");
+            await sleep(60);
+            check("a rejected save keeps Settings open and shows the reason",
+              settingsDialog.open && !$("settingsError").hidden &&
+              $("settingsError").textContent === "Shortcut refused");
+            mock.invoke = acceptingInvoke;
+
+            // A shortcut pressed while a dialog is open.
+            mock.emit({ type: "sourceText", value: "Captured behind Settings" });
+            await sleep(60);
+            check("a captured text closes the dialog in front of it", !settingsDialog.open);
+            click("settingsBtn");
+            check("the unsaved form is kept for the next visit", $("temperatureRange").value === "0.3");
+            click("settingsCancel");
+            await sleep(30);
+            click("confirmOk");
+            await sleep(60);
+
+            // Ctrl+Enter right after typing.
+            await mock.invoke("set_tab", { tab: "translate" });
+            calls.length = 0;
+            typeInto("typed just now");
+            keydown("Enter", "Enter", { ctrlKey: true });
+            await sleep(30);
+            const order = callNames();
+            check("Ctrl+Enter sends the last keystrokes before it translates",
+              order.indexOf("set_source_text") !== -1 &&
+              order.indexOf("set_source_text") < order.indexOf("translate_text"), order);
+            await sleep(650);
+            check("Stop stays outside the scrolling result while text streams",
+              !$("resultProgress").hidden && !$("resultScroll").contains($("stopBtn")) &&
+              $("resultView").textContent !== "");
+            const firstBlock = $("resultView").firstElementChild;
+            keydown("Escape", "Escape");
+            await sleep(200);
+            check("Escape stops the translation and keeps the partial text, marked and copyable",
+              called("cancel").length === 1 && ui.currentState().incomplete &&
+              $("resultView").firstElementChild === firstBlock &&
+              !$("warningPill").hidden && !$("copyBtn").disabled);
+            mock.emit({ type: "translationFailed", value: "Connection lost" });
+            check("a failure keeps the partial text and shows the error",
+              !$("resultView").hidden && !$("errorBanner").hidden);
+
+            // Streaming must not replace blocks that did not change.
+            mock.emit({ type: "translating", value: true });
+            mock.emit({ type: "translationPartial", value: "One\n\nTw" });
+            const kept = $("resultView").firstElementChild;
+            mock.emit({ type: "translationPartial", value: "One\n\nTwo\n\nThree" });
+            check("a streamed partial keeps the unchanged paragraphs",
+              kept === $("resultView").firstElementChild && $("resultView").children.length === 3 &&
+              $("resultView").children[1].textContent === "Two");
+            mock.emit({ type: "translatedText", value: "One" });
+            check("a shorter result removes the extra paragraphs", $("resultView").children.length === 1);
+
+            // Copy feedback follows the outcome of the command.
+            await sleep(200);
+            const copyingInvoke = mock.invoke;
+            mock.invoke = (name, args) => name === "copy_translation"
+              ? Promise.reject("Clipboard is busy") : copyingInvoke(name, args);
+            const copyLabel = $("copyBtnLabel").textContent;
+            click("copyBtn");
+            await sleep(30);
+            check("a failed copy shows the error and not Copied",
+              $("copyBtnLabel").textContent === copyLabel && $("toastRegion").textContent.includes("Clipboard is busy"));
+            mock.invoke = copyingInvoke;
+
+            // The active layout must not matter for the in-app shortcuts.
+            calls.length = 0;
+            input.focus();
+            keydown("KeyS", "І", { ctrlKey: true, shiftKey: true });
+            await sleep(30);
+            check("Ctrl+Shift+S swaps languages on a Cyrillic layout", called("swap_languages").length === 1);
+
+            // A shortcut that failed to register is visible on every tab.
+            const failing = mock.getState();
+            failing.tab = "translate";
+            failing.errorMessage = null;
+            failing.selectionHotkeyMessage = "Selection shortcut is taken";
+            mock.emit({ type: "stateChanged", value: failing });
+            check("the Translate tab shows a selection shortcut failure",
+              $("statusError").textContent.includes("Selection shortcut is taken"));
+            const damaged = mock.getState();
+            Object.assign(damaged, { sourceText: "", translatedText: "", errorMessage: "The clipboard is empty.",
+              settingsNotice: "Settings were damaged, see settings.json.bak" });
+            input.blur();
+            mock.emit({ type: "stateChanged", value: damaged });
+            check("a message without a source text is not a failed translation",
+              $("errorText").textContent === "The clipboard is empty." && !$("resultError").hidden &&
+              $("errorTitle").hidden && $("retryBtn").hidden);
+            check("a damaged settings file is announced",
+              $("toastRegion").textContent.includes("settings.json.bak"));
+            damaged.errorMessage = null;
+            mock.emit({ type: "stateChanged", value: damaged });
+            check("the settings notice stays in the status bar",
+              $("statusError").textContent.includes("settings.json.bak"));
+
+            // Files: nothing is thrown away without a question.
+            const job = { path: "C:\\Docs\\a.pdf", name: "a.pdf", kind: "pdf", state: "translating", total: 9, completed: 2 };
+            mock.emit({ type: "fileJob", value: job });
+            calls.length = 0;
+            click("tab-translate");
+            input.focus();
+            keydown("KeyO", "щ", { ctrlKey: true });
+            await waitFor(() => confirmDialog.open, 1000, "the replace question");
+            check("picking a file asks before it stops a running job, on the Files tab",
+              called("select_file").length === 0 && ui.currentState().tab === "files");
+            click("confirmCancel");
+            await sleep(40);
+            check("declining leaves the running job alone",
+              called("select_file").length === 0 && ui.currentState().fileJob.path === job.path);
+            mock.emit({ type: "fileJob", value: Object.assign({}, job, {
+              state: "cancelled", incomplete: true, output: "C:\\Temp\\a_uk.pdf", resultName: "a_uk.pdf" }) });
+            check("a partly translated document can still be saved",
+              !$("fileResult").hidden && !$("saveFileBtn").disabled && !$("fileWarnings").hidden);
+            // Every way to start a new run asks before the staged result goes.
+            for (const button of ["translateFileBtn", "fileTryAgainBtn"]) {
+              mock.emit({ type: "fileJob", value: Object.assign({}, job, {
+                state: "failed", incomplete: true, output: "C:\\Temp\\a_uk.pdf", resultName: "a_uk.pdf" }) });
+              click(button);
+              await sleep(30);
+              check(button + " asks before it replaces an unsaved result",
+                confirmDialog.open && called("translate_file").length === 0);
+              click("confirmCancel");
+              await sleep(30);
+            }
+            const startupInvoke = mock.invoke;
+            const openFile = "C:\\Docs\\b.docx";
+            mock.invoke = (name, args) => name === "get_startup"
+              ? Promise.resolve({ openFile: openFile }) : startupInvoke(name, args);
+            mock.emit({ type: "startup" });
+            await sleep(40);
+            check("a file from a second launch waits for the answer",
+              confirmDialog.open && called("translate_file").length === 0);
+            click("confirmCancel");
+            await sleep(30);
+            mock.invoke = startupInvoke;
+            mock.emit({ type: "quitRequested" });
+            await sleep(30);
+            check("Quit asks while a result is unsaved", confirmDialog.open && called("quit_app").length === 0);
+            click("confirmCancel");
+            await sleep(30);
+            check("declining keeps the app running", called("quit_app").length === 0);
+            mock.emit({ type: "quitRequested" });
+            await sleep(30);
+            mock.emit({ type: "quitRequested" });
+            await sleep(30);
+            check("a repeated Quit asks again instead of getting stuck", confirmDialog.open);
+            click("confirmOk");
+            await sleep(30);
+            check("agreeing quits once", called("quit_app").length === 1);
+            click("removeFileBtn");
+            await sleep(30);
+            click("confirmOk");
+            await sleep(60);
+            check("agreeing removes the unsaved result",
+              called("clear_file_job").length === 1 && ui.currentState().fileJob === null);
+
+            // Write: streamed text shows, a cancelled run cannot come back.
+            click("tab-write");
+            setValue("writeInput", "First draft");
+            const realInvoke = mock.invoke;
+            mock.invoke = (name, args) =>
+              name === "write_text" || name === "cancel_write" ? Promise.resolve(null)
+                : name === "get_state" ? new Promise(() => {}) : realInvoke(name, args);
+            click("improveBtn");
+            mock.emit({ type: "write", inProgress: true, output: "" });
+            mock.emit({ type: "write", inProgress: true, output: "Streamed so far" });
+            check("the rewrite is visible while it streams",
+              !$("writeResultView").hidden && $("writeResultView").textContent === "Streamed so far" &&
+              $("copyWriteBtn").disabled);
+            setValue("writeInput", "Second draft");
+            mock.emit({ type: "write", inProgress: true, output: "Streamed so far, late" });
+            mock.emit({ type: "write", inProgress: false, output: "Streamed so far, late" });
+            check("a late event of a cancelled rewrite stays hidden",
+              $("writeResultView").hidden && $("copyWriteBtn").disabled);
+            click("improveBtn");
+            mock.emit({ type: "write", inProgress: false, output: "Streamed so far, late" });
+            check("the next run ignores the previous one until it starts", $("writeResultView").hidden);
+            mock.emit({ type: "write", inProgress: true, output: "" });
+            mock.emit({ type: "write", inProgress: false, output: "Second result" });
+            check("the next run shows its own result",
+              $("writeResultView").textContent === "Second result" && !$("copyWriteBtn").disabled);
+            mock.invoke = realInvoke;
+
+            // Keyboard access to the menu and the history list.
+            click("moreBtn");
+            const first = doc.activeElement;
+            keydown("ArrowDown", "ArrowDown");
+            check("the menu takes the focus and follows the arrows",
+              first.dataset.command === "translate_clipboard" &&
+              doc.activeElement.dataset.command === "translate_selection");
+            keydown("Escape", "Escape");
+            check("Escape returns to the menu button", $("moreMenu").hidden && doc.activeElement === $("moreBtn"));
+            click("tab-history");
+            await waitFor(() => $("historyList").children.length > 1, 2000, "the history list");
+            const rowsBefore = $("historyList").children.length;
+            const remove = $("historyList").querySelector('[data-action="delete"]');
+            remove.focus();
+            remove.click();
+            await waitFor(() => $("historyList").children.length === rowsBefore - 1, 2000, "the deletion");
+            await sleep(80);
+            check("deleting a history row keeps the focus in the list",
+              doc.activeElement.dataset.action === "delete" && $("historyList").contains(doc.activeElement));
+
+            // Right-to-left text.
+            mock.emit({ type: "sourceText", value: "مرحبا (Windows 11)!" });
+            mock.emit({ type: "translatedText", value: "שלום (Windows 11)!\n\n- אחת" });
+            click("tab-translate");
+            check("Arabic and Hebrew text runs right to left",
+              win.getComputedStyle(input).direction === "rtl" &&
+              win.getComputedStyle($("resultView")).direction === "rtl");
 
             finish();
           })().catch(function (error) {

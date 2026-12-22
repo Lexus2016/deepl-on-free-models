@@ -297,8 +297,8 @@
               </div>
             </header>
             <div class="card-body source-body">
-              <textarea id="sourceInput" class="source-input" spellcheck="false" data-i18n-placeholder="Enter or paste text…" data-i18n-aria="Source"></textarea>
-              <div class="markdown-body source-preview" id="sourcePreview" hidden aria-live="polite"></div>
+              <textarea id="sourceInput" class="source-input" dir="auto" spellcheck="false" data-i18n-placeholder="Enter or paste text…" data-i18n-aria="Source"></textarea>
+              <div class="markdown-body source-preview" id="sourcePreview" dir="auto" hidden aria-live="polite"></div>
             </div>
           </section>
 
@@ -333,8 +333,22 @@
             </div>
 
             <div class="card-body result-body">
+              <div class="progress-state" id="resultProgress" hidden>
+                <h3 id="progressTitle" data-i18n="Translating…"></h3>
+                <div class="progress-track" id="progressTrack" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-labelledby="progressTitle">
+                  <div class="progress-fill" id="progressFill"></div>
+                </div>
+                <div class="progress-counts">
+                  <span id="progressStatus"></span>
+                  <span class="progress-percent" id="progressPercent">0%</span>
+                </div>
+                <button class="btn btn-secondary btn-sm" type="button" id="stopBtn">
+                  <svg class="icon" aria-hidden="true"><use href="#i-stop"></use></svg>
+                  <span data-i18n="Stop"></span>
+                </button>
+              </div>
               <div class="result-scroll" id="resultScroll">
-                <div class="markdown-body" id="resultView" aria-live="polite"></div>
+                <div class="markdown-body" id="resultView" dir="auto" aria-live="polite"></div>
 
                 <div class="empty-state" id="resultEmpty">
                   <span class="empty-icon" aria-hidden="true">
@@ -348,26 +362,11 @@
                   </button>
                 </div>
 
-                <div class="progress-state" id="resultProgress" hidden>
-                  <h3 id="progressTitle" data-i18n="Translating…"></h3>
-                  <div class="progress-track" id="progressTrack" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-labelledby="progressTitle">
-                    <div class="progress-fill" id="progressFill"></div>
-                  </div>
-                  <div class="progress-counts">
-                    <span id="progressStatus"></span>
-                    <span class="progress-percent" id="progressPercent">0%</span>
-                  </div>
-                  <button class="btn btn-secondary btn-sm" type="button" id="stopBtn">
-                    <svg class="icon" aria-hidden="true"><use href="#i-stop"></use></svg>
-                    <span data-i18n="Stop"></span>
-                  </button>
-                </div>
-
                 <div class="empty-state error-state" id="resultError" hidden>
                   <span class="empty-icon error-icon" aria-hidden="true">
                     <svg class="icon" aria-hidden="true"><use href="#i-warning"></use></svg>
                   </span>
-                  <h3 data-i18n="Translation failed"></h3>
+                  <h3 id="errorTitle" data-i18n="Translation failed"></h3>
                   <p id="errorText"></p>
                   <button class="btn btn-primary btn-sm" type="button" id="retryBtn">
                     <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
@@ -468,7 +467,7 @@
             <div class="result-head">
               <span class="result-check" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg></span>
               <div class="result-head-text">
-                <h3 data-i18n="Translation complete"></h3>
+                <h3 id="fileResultTitle" data-i18n="Translation complete"></h3>
                 <p class="file-sub mono" id="fileResultName"></p>
               </div>
             </div>
@@ -548,7 +547,7 @@
                 </div>
               </header>
               <div class="card-body source-body">
-                <textarea id="writeInput" class="source-input" spellcheck="false" data-i18n-placeholder="Type or paste text to improve" data-i18n-aria="Source"></textarea>
+                <textarea id="writeInput" class="source-input" dir="auto" spellcheck="false" data-i18n-placeholder="Type or paste text to improve" data-i18n-aria="Source"></textarea>
               </div>
             </section>
 
@@ -572,7 +571,7 @@
               </div>
               <div class="card-body result-body">
                 <div class="result-scroll">
-                  <div class="markdown-body" id="writeResultView" aria-live="polite"></div>
+                  <div class="markdown-body" id="writeResultView" dir="auto" aria-live="polite"></div>
                   <p class="warning-line write-warning" id="writeWarnings" role="status" hidden></p>
                   <div class="empty-state" id="writeEmpty">
                     <span class="empty-icon" aria-hidden="true">
@@ -1002,7 +1001,7 @@
 
               <p class="hotkey-error" id="hotkeyError" hidden></p>
             </div>
-            <p class="hint" id="hotkeyExample" data-i18n="Examples: Ctrl+Alt+T or Ctrl+Alt+C."></p>
+            <p class="hint" id="hotkeyExample" data-i18n="Examples: Ctrl+Alt+T or Ctrl+Alt+D."></p>
           </section>
         </section>
 
@@ -1072,7 +1071,8 @@
       </div>
 
       <footer class="dialog-foot">
-        <span class="hint" data-i18n="Changes apply when you save."></span>
+        <span class="hint" id="settingsHint" data-i18n="Changes apply when you save."></span>
+        <span class="settings-error" id="settingsError" role="alert" hidden></span>
         <div class="dialog-actions">
           <button class="btn btn-secondary" type="button" id="settingsCancel" data-i18n="Cancel"></button>
           <button class="btn btn-primary" type="button" id="settingsSave">
@@ -1178,6 +1178,7 @@
 
   <script src="strings.js"></script>
   <script src="mock.js"></script>
+  <script src="keys.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

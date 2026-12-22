@@ -98,12 +98,13 @@ struct DeepLoFMApp: App {
                     app.files.chooseFile(language: app.settings.interfaceLanguage)
                 }
                 .keyboardShortcut("o", modifiers: .command)
+                .disabled(app.files.isWorking || app.files.isSaving)
 
                 Button(L10n.t("Save translation…", app.settings.interfaceLanguage)) {
                     app.files.saveOutput(language: app.settings.interfaceLanguage)
                 }
                 .keyboardShortcut("s", modifiers: .command)
-                .disabled(app.files.outputURL == nil)
+                .disabled(app.files.outputURL == nil || app.files.isSaving)
             }
 
             CommandGroup(after: .appInfo) {
@@ -113,8 +114,8 @@ struct DeepLoFMApp: App {
             }
 
             CommandMenu(L10n.t("Translation", app.settings.interfaceLanguage)) {
-                Button(L10n.t("Translate now", app.settings.interfaceLanguage)) {
-                    app.translate(force: true)
+                Button(L10n.t(app.tab == .write ? "Improve text" : "Translate now", app.settings.interfaceLanguage)) {
+                    app.runPrimaryAction()
                 }
                 .keyboardShortcut(.return, modifiers: .command)
 
@@ -130,11 +131,12 @@ struct DeepLoFMApp: App {
                     app.swapLanguages()
                 }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(app.tab != .translate)
 
                 Divider()
 
                 Button(L10n.t("Copy translation", app.settings.interfaceLanguage)) {
-                    app.copyTranslation()
+                    app.copyResult()
                 }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
             }

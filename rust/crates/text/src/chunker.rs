@@ -462,29 +462,30 @@ fn ends_with_terminal_punctuation(text: &str) -> bool {
         .is_some_and(|character| SENTENCE_TERMINATORS.contains(&character))
 }
 
-/// Split an over-long line by sentences, then by raw length (Swift logic).
+/// Split an over-long line into pieces of whole sentences up to `limit`; only a
+/// longer sentence is cut by raw length.
 fn split_limited(line: &str, limit: usize) -> Vec<String> {
     let limit = limit.max(1);
-    let mut segments = segment_sentences(line);
-    if segments.is_empty() {
-        segments.push(line.to_string());
-    }
     let mut pieces: Vec<String> = Vec::new();
-    for segment in segments {
-        let chars: Vec<char> = segment.chars().collect();
-        if chars.len() <= limit {
-            pieces.push(segment);
-        } else {
-            for piece in chars.chunks(limit) {
-                pieces.push(piece.iter().collect());
+    let mut length = 0;
+    for sentence in TextChunker::split_sentences(line) {
+        let characters: Vec<char> = sentence.chars().collect();
+        // The pieces are joined with a space again.
+        if length > 0 && length + 1 + characters.len() <= limit {
+            if let Some(piece) = pieces.last_mut() {
+                piece.push(' ');
+                piece.push_str(&sentence);
+                length += 1 + characters.len();
+                continue;
             }
         }
+        for part in characters.chunks(limit) {
+            pieces.push(part.iter().collect::<String>().trim().to_string());
+            length = part.len();
+        }
     }
+    pieces.retain(|piece| !piece.is_empty());
     pieces
-        .into_iter()
-        .map(|piece| piece.trim().to_string())
-        .filter(|piece| !piece.is_empty())
-        .collect()
 }
 
 #[cfg(test)]
@@ -780,6 +781,23 @@ mod tests {
         assert!(chunks[0].is_heading);
         assert!(chunks[1..].iter().all(|chunk| chunk.prefix.is_empty()));
         assert_eq!(chunks[1].separator_before, " ");
+    }
+
+    #[test]
+    fn a_long_line_is_packed_into_few_pieces() {
+        let line = (1..=220)
+            .map(|number| format!("This is sentence number {number}."))
+            .collect::<Vec<String>>()
+            .join(" ");
+        let chunks = TextChunker::split(&line);
+        assert_eq!(
+            chunks.len(),
+            line.chars().count().div_ceil(TextChunker::LINE_LIMIT)
+        );
+        assert!(chunks.iter().all(|chunk| chunk.text.ends_with('.')
+            && chunk.text.chars().count() <= TextChunker::LINE_LIMIT));
+        let texts: Vec<String> = chunks.iter().map(|chunk| chunk.text.clone()).collect();
+        assert_eq!(TextChunker::compose(&chunks, &texts), Ok(line));
     }
 
     #[test]

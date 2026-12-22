@@ -498,7 +498,7 @@ svg.icon-sprite {
   background: transparent;
   color: var(--text);
   font-size: 12.5px;
-  text-align: left;
+  text-align: start;
 }
 
 .menu-item:hover,
@@ -1218,6 +1218,28 @@ body.has-compact-controls .chips-bar {
   text-align: center;
 }
 
+/* Above streaming text: one line, so progress and Stop never scroll away. */
+.progress-state.is-compact {
+  flex: 0 0 auto;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  min-height: 0;
+  padding-bottom: 8px;
+}
+
+.progress-state.is-compact h3 {
+  display: none;
+}
+
+.progress-state.is-compact .progress-track {
+  flex: 1 1 auto;
+}
+
+.progress-state.is-compact .btn {
+  margin-top: 0;
+}
+
 .progress-track {
   height: 6px;
   border-radius: 3px;
@@ -1296,6 +1318,13 @@ body.has-compact-controls .chips-bar {
   color: var(--text);
   overflow-wrap: anywhere;
   padding-top: 2px;
+}
+
+/* Every paragraph follows the direction of its own text; list items keep the
+   direction of the list, or the bullet would end up across the pane. */
+.markdown-body :is(p, h1, h2, h3, h4, h5, h6, pre) {
+  unicode-bidi: plaintext;
+  text-align: start;
 }
 
 .markdown-body > :first-child {
@@ -1387,7 +1416,7 @@ body.has-compact-controls .chips-bar {
 .markdown-body ul,
 .markdown-body ol {
   margin: 0 0 11px;
-  padding-left: 22px;
+  padding-inline-start: 22px;
 }
 
 .markdown-body li {
@@ -1401,7 +1430,7 @@ body.has-compact-controls .chips-bar {
 .markdown-body blockquote {
   margin: 12px 0;
   padding: 2px 0 2px 14px;
-  border-left: 3px solid var(--accent-border);
+  border-inline-start: 3px solid var(--accent-border);
   color: var(--muted);
 }
 
@@ -3188,6 +3217,13 @@ input::placeholder {
   margin-top: 20px;
 }
 
+.settings-error {
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--danger);
+}
+
 /* Toasts ------------------------------------------------------------------ */
 
 .toast-region {
@@ -3200,6 +3236,11 @@ input::placeholder {
   align-items: flex-end;
   gap: 8px;
   pointer-events: none;
+}
+
+/* Inside a dialog: clear of the footer buttons. */
+dialog .toast-region {
+  bottom: 84px;
 }
 
 .toast {
@@ -3619,4 +3660,49 @@ input::placeholder {
   z-index: 50;
   background: rgba(10, 12, 16, 0.45);
   pointer-events: none;
+}
+
+/* 200% zoom of the default window (about 550x380) and very short windows:
+   the panes stack and the page scrolls instead of squeezing to nothing. */
+@media (max-width: 720px), (max-height: 440px) {
+  .pane-translate {
+    overflow-y: auto;
+  }
+
+  .pane-translate .panes,
+  .write-panes {
+    flex: 0 0 auto;
+    grid-template-columns: minmax(0, 1fr);
+    flex-direction: column;
+  }
+
+  .panes > .card {
+    flex: 0 0 auto;
+    min-height: 260px;
+  }
+
+  .pane-translate .source-card {
+    min-height: 170px;
+  }
+
+  .result-card .result-scroll {
+    max-height: 60vh;
+  }
+
+  .card-head {
+    flex-wrap: wrap;
+  }
+
+  .translate-foot {
+    flex-wrap: wrap;
+  }
+
+  .dialog-tabs {
+    flex-wrap: wrap;
+  }
+
+  .hotkey-row {
+    flex-wrap: wrap;
+    gap: 8px 24px;
+  }
 }

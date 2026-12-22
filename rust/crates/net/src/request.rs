@@ -7,6 +7,8 @@ use ofm_config::BackendConfig;
 use ofm_i18n::Language;
 use ofm_text::{TranslationStyle, TranslationTone};
 
+use crate::error::TranslationError;
+
 /// Cancellation flag polled between chunks and between blocks.
 ///
 /// The desktop app owns one flag per job and sets it from the UI thread; the
@@ -51,6 +53,9 @@ pub struct TranslateRequest<'a> {
     pub on_progress: Option<ProgressFn>,
     /// Called with the translated text accumulated so far.
     pub on_partial: Option<PartialFn>,
+    /// Kept up to date before [`Self::on_partial`] is called: whether the text
+    /// comes from the fallback provider.
+    pub fallback_shown: Option<Arc<AtomicBool>>,
 }
 
 /// Result of one translation or rewrite job.
@@ -66,4 +71,13 @@ pub struct TranslationOutput {
     pub duration_ms: Option<u64>,
     /// True when the job succeeded on the fallback configuration.
     pub used_fallback: bool,
+    /// Why the job stopped early. `text` then holds the blocks finished before
+    /// the failure, followed by the rest in the source language.
+    pub interrupted_by: Option<TranslationError>,
+    /// The part finished before the failure, without the untranslated rest.
+    /// Empty when the job was not interrupted.
+    pub finished: String,
+    /// There was nothing to translate: only numbers, addresses or code. Says
+    /// nothing about whether the provider works.
+    pub unchanged: bool,
 }

@@ -172,7 +172,8 @@ impl HistoryEntry {
 ///
 /// Writes are atomic; a corrupt file is reported through
 /// [`has_storage_error`](Self::has_storage_error) and the store starts empty
-/// without touching the file until the next successful save.
+/// without touching the file. The next change reads the file again (it may only
+/// have been locked) and otherwise keeps it as `history.json.bak`.
 pub struct HistoryStore {
     path: PathBuf,
     state: Mutex<State>,
@@ -185,6 +186,9 @@ struct State {
     entries: Vec<HistoryEntry>,
     /// Whether the last load or save failed.
     has_storage_error: bool,
+    /// The file on disk exists but its entries are not in `entries`, so it must
+    /// be kept before anything replaces it.
+    unread: bool,
 }
 
 impl Default for HistoryStore {
@@ -256,6 +260,9 @@ impl HistoryStore {
         }
 
         let mut state = lock(&self.state);
+        if !keep_unread_file(&self.path, &mut state) {
+            return;
+        }
         let duplicated = match state.entries.first() {
             Some(head) => {
                 head.source_text == entry.source_text
@@ -278,6 +285,9 @@ impl HistoryStore {
     /// Remove one entry by identifier; an unknown identifier writes nothing.
     pub fn remove(&self, id: &str) {
         let mut state = lock(&self.state);
+        if !keep_unread_file(&self.path, &mut state) {
+            return;
+        }
         if !state.entries.iter().any(|entry| entry.id == id) {
             return;
         }
@@ -293,6 +303,9 @@ impl HistoryStore {
     /// Remove every entry, writing an empty JSON array.
     pub fn clear(&self) {
         let mut state = lock(&self.state);
+        // Clearing means every saved text, including a file kept earlier.
+        state.unread = false;
+        let _ = fs::remove_file(backup_path(&self.path));
         commit(&self.path, &mut state, Vec::new());
     }
 
@@ -329,6 +342,7 @@ impl HistoryStore {
 fn load_into(path: &Path, state: &mut State) {
     state.entries.clear();
     state.has_storage_error = false;
+    state.unread = false;
 
     let raw = match fs::read_to_string(path) {
         Ok(raw) => raw,
@@ -336,6 +350,7 @@ fn load_into(path: &Path, state: &mut State) {
         Err(error) => {
             log::warn!("could not read history file {}: {error}", path.display());
             state.has_storage_error = true;
+            state.unread = true;
             return;
         }
     };
@@ -345,6 +360,7 @@ fn load_into(path: &Path, state: &mut State) {
         Err(error) => {
             log::warn!("history file {} is not valid JSON: {error}", path.display());
             state.has_storage_error = true;
+            state.unread = true;
             return;
         }
     };
@@ -354,6 +370,7 @@ fn load_into(path: &Path, state: &mut State) {
         _ => {
             log::warn!("history file {} does not contain a list", path.display());
             state.has_storage_error = true;
+            state.unread = true;
             return;
         }
     };
@@ -365,6 +382,31 @@ fn load_into(path: &Path, state: &mut State) {
         }
     }
     state.entries.truncate(HistoryStore::LIMIT);
+}
+
+/// Where a history file that could not be read is kept.
+fn backup_path(path: &Path) -> PathBuf {
+    path.with_extension("json.bak")
+}
+
+/// Make sure a file that could not be loaded is not lost by the next write.
+///
+/// Returns `false` when the file can neither be read nor copied; the caller
+/// must not write then.
+fn keep_unread_file(path: &Path, state: &mut State) -> bool {
+    if !state.unread {
+        return true;
+    }
+    load_into(path, state);
+    if !state.unread {
+        return true;
+    }
+    if let Err(error) = fs::copy(path, backup_path(path)) {
+        log::warn!("not replacing the unreadable history file: {error}");
+        return false;
+    }
+    state.unread = false;
+    true
 }
 
 /// Persist `updated`; on failure keep the in-memory and on-disk state as it was.
@@ -689,6 +731,42 @@ mod tests {
         let stored: Value =
             serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("json");
         assert_eq!(stored[0]["source_text"], json!("Hello"));
+        assert_eq!(
+            fs::read_to_string(backup_path(&path)).expect("backup"),
+            "{definitely not json",
+            "the unreadable file must survive the write"
+        );
+
+        store.clear();
+        assert!(!backup_path(&path).exists(), "clearing removes every copy");
+    }
+
+    /// An antivirus or a backup tool can hold the file while the app starts.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_locked_at_startup_is_read_again_before_the_next_write() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new("history-locked");
+        let path = dir.join("history.json");
+        HistoryStore::with_path(path.clone()).add(entry("Old", "Старе", "uk"));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("lock");
+        if fs::read(&path).is_ok() {
+            return; // root ignores the mode
+        }
+        let store = HistoryStore::with_path(path.clone());
+        assert!(store.has_storage_error());
+        // Still locked: nothing may be written.
+        store.add(entry("Lost", "Втрачено", "uk"));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("unlock");
+        store.add(entry("New", "Нове", "uk"));
+
+        let sources: Vec<String> = HistoryStore::with_path(path)
+            .entries()
+            .into_iter()
+            .map(|e| e.source_text)
+            .collect();
+        assert_eq!(sources, vec!["New".to_owned(), "Old".to_owned()]);
     }
 
     #[test]

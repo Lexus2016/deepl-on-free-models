@@ -9,6 +9,7 @@ are loaded as they are, both by `ofm-desktop` (`tauri.conf.json` →
 index.html      shell: header, four panes, status bar, three dialogs, SVG sprite
 styles.css      design tokens, light/dark themes, components, dialogs, Markdown
 app.js          state, rendering, events, keyboard, prompt preview, Markdown
+keys.js         shortcut recorder and in-app shortcuts, no DOM access
 mock.js         standalone stubs for every Rust command + demo data
 strings.js      English string table, language lists, localisation hook
 screenshots.sh  regenerates every docs-*.png with headless Chrome
@@ -106,7 +107,20 @@ event and command paths exposed by `mock.js`:
 - retrying a failed job must start the next one, and clearing it while it is
   starting must leave no ghost card;
 - the language picker sorts localized names, keeps Auto-detect first for
-  source languages, and supports prefix search and keyboard selection.
+  source languages, and supports prefix search and keyboard selection;
+- a recorded shortcut reaches `save_settings` intact, the recorder stops on
+  blur and on close, and a rejected save stays visible inside the dialog;
+- Ctrl+Enter sends the last keystrokes first, Stop and Esc work while text
+  streams, and a partial result stays readable and copyable;
+- a running or unsaved document is never replaced without a question, and a
+  cancelled rewrite cannot come back.
+
+The keyboard helpers in `keys.js` have no DOM access and are tested with Node;
+the tests live outside `ui/` because everything in `ui/` ships in the app:
+
+```bash
+node --test rust/scripts/ui-tests/*.test.cjs
+```
 
 The probe is also a regression guard for the old `FileJob::default()` payload,
 which normalised into a truthy job and left the Files tab unusable.
@@ -122,7 +136,7 @@ minimum of 960×620. Events are emitted as `app://event` with a serialised
 `ofm_app::AppEvent`; the UI subscribes with
 `window.__TAURI__.event.listen("app://event", …)`.
 
-`app.js` calls exactly the 50 commands below through
+`app.js` calls exactly the commands below through
 `window.__TAURI__.core.invoke(name, args)`. Tauri renames camelCase wire keys to
 the snake_case Rust parameters, e.g. `{ modelId }` binds `model_id`. A command
 that does not exist in `crates/desktop/src/commands.rs` is a bug in this file —
@@ -132,7 +146,7 @@ that does not exist in `crates/desktop/src/commands.rs` is a bug in this file �
 |---|---|---|
 | `get_state` | — | `AppState` |
 | `get_settings` | — | `AppSettings` |
-| `save_settings` | `settings` (whole camelCase object) | new `AppState` |
+| `save_settings` | `settings` (camelCase, may be partial) | new `AppState`; rejects with a localized message |
 | `get_catalog` | — | `CatalogEntry[]` (camelCase) |
 | `set_source_text` | `text` | — |
 | `set_source_language` | `code` | — |
@@ -177,9 +191,11 @@ that does not exist in `crates/desktop/src/commands.rs` is a bug in this file �
 | `open_url` | `url` | — |
 | `reveal_in_folder` | `path` | — |
 | `pick_file` | — | absolute path or `null` |
+| `set_hotkey_recording` | `active` (bool) | —; releases the global shortcuts while a field records |
+| `quit_app` | — | — (the answer to a `quitRequested` event) |
 | `get_translations` | — | `{ "English key": "translation" }` |
 | `get_diagnostics` | — | `{ settingsPath, historyPath, secretBackend, version, interfaceLanguage, providerCount, catalogCount }` |
-| `get_startup` | — | `{ catalog, writeText, tab }` |
+| `get_startup` | — | `{ catalog, writeText, tab, openFile }` |
 
 `save_translated_file` and `translate_file` receive an **absolute path**, never
 file contents. Files arrive through `pick_file` and Tauri's native
@@ -190,6 +206,11 @@ highlight fallback because browsers hide paths.
 
 The UI consumes `AppState` from `get_state` and renders everything from it:
 
+- History entries are not part of the snapshot: `history_list` is read at start
+  and on every `history` event.
+- `AppState.incomplete` marks a translation that Stop or an error cut short; the
+  text stays visible and copyable. `FileJob.incomplete` with an `output` is a
+  partly translated document that can still be saved.
 - `AppState`, `FileJob` and `WriteState` are defined in
   `crates/app/src/state.rs` (camelCase on the wire).
 - `HistoryEntry` is defined in `crates/store/src/history.rs`.
@@ -213,6 +234,8 @@ webview loads, so the snapshot reflects them. The remaining actions arrive from
 `get_startup` and are applied once:
 
 - `catalog: true` opens the model catalogue;
+- `openFile` (second launch only) translates that document, after a question when
+  a job is running or a result is unsaved;
 - `writeText` fills the Write editor and switches to the Write tab;
 - `tab` selects that tab.
 
@@ -233,7 +256,8 @@ webview loads, so the snapshot reflects them. The remaining actions arrive from
 - The **More** menu rebuilds its shortcut labels from
   `settings.hotKey` / `selectionHotKey` every time it opens and includes Check
   connection and History.
-- **Settings → Cancel** restores the snapshot taken when the dialog opened,
+- **Settings → Cancel** asks before it drops unsaved edits, then restores the
+  snapshot taken when the dialog opened,
   including provider, model list, key field and any side effects from Connect,
   Load models or a catalogue pick. **Save** sends one `save_settings`.
 - **Settings → About** shows read-only `get_diagnostics()` rows for the
@@ -282,13 +306,17 @@ render time.
 | Shortcut | Action |
 |---|---|
 | `Ctrl+Enter` / `⌘↵` | translate (Translate tab) or improve (Write tab) |
-| `Ctrl+N` / `⌘N` | clear the source and focus the editor (not while a text field has focus) |
-| `Ctrl+O` / `⌘O` | pick a document and translate it in the Files tab (not while a text field has focus) |
+| `Ctrl+N` / `⌘N` | clear the source and focus the editor (not while another text field has focus) |
+| `Ctrl+O` / `⌘O` | pick a document in the Files tab (works from any field) |
 | `Ctrl+S` / `⌘S` | save the finished Files job (works from any field) |
 | `Ctrl+,` / `⌘,` | open Settings (works from any field) |
 | `Ctrl+Shift+C` / `⌘⇧C` | copy the translation |
 | `Ctrl+Shift+S` / `⌘⇧S` | swap source and target languages |
-| `Esc` | close the topmost dialog (the last opened one wins), close the overflow menu, or cancel hot-key capture |
+| `Esc` | close the topmost dialog (the last opened one wins), close the overflow menu, cancel hot-key capture, or stop a running translation or rewrite |
+
+Letters are matched by the typed Latin letter and otherwise by the physical key,
+so the shortcuts work on Cyrillic layouts too. Combinations with Alt are ignored
+because AltGr types characters.
 
 Settings is reachable and closable without a mouse: the header button opens it,
 the dialog tabs support arrow keys/Home/End, `Tab` cycles inside the native
@@ -296,8 +324,11 @@ the dialog tabs support arrow keys/Home/End, `Tab` cycles inside the native
 catalogue is open on top of Settings, `Esc` closes the catalogue first. Global
 shortcuts never fire while a modal dialog is open.
 
-Hot-key capture fields swallow the next combination, require at least one
-modifier, and `Esc` cancels capture.
+Hot-key capture fields swallow the next combination and require Ctrl or Alt.
+`Esc`, leaving the field, closing the dialog and 60 seconds end the capture.
+Pressing the combination of the other action swaps the two. Punctuation counts
+only where the key types its US character or the layout is not Latin; elsewhere
+Windows would register a different key.
 
 ## Accessibility
 

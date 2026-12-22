@@ -1,7 +1,11 @@
 import AppKit
 import Carbon.HIToolbox
 
-private var sharedHotKeyManager: HotKeyManager?
+extension Notification.Name {
+    static let hotKeyPressedWhileRecording = Notification.Name("ua.admin.hymt.hotKeyPressedWhileRecording")
+}
+
+private weak var sharedHotKeyManager: HotKeyManager?
 
 private func hotKeyEventHandler(
     _ nextHandler: EventHandlerCallRef?,
@@ -38,11 +42,15 @@ final class HotKeyManager {
     private var registrations: [UInt32: Registration] = [:]
     private var handlerRef: EventHandlerRef?
     private var nextEventID: UInt32 = 1
+    /// Set while Settings records a shortcut, which may be one of our own.
+    static var isRecording = false
     private let signature: OSType = 0x48594D54
 
     init() {
         sharedHotKeyManager = self
     }
+
+    deinit { unregisterAll() }
 
     @discardableResult
     func register(_ combo: KeyCombo, id: UInt32, action: @escaping () -> Void) -> Bool {
@@ -75,6 +83,16 @@ final class HotKeyManager {
         return true
     }
 
+    func isRegistered(_ id: UInt32) -> Bool { registrations[id] != nil }
+
+    /// Two actions trade their shortcuts without giving them up in between.
+    func exchange(_ first: UInt32, _ second: UInt32) -> Bool {
+        guard let one = registrations[first], let two = registrations[second] else { return false }
+        registrations[first] = Registration(combo: two.combo, eventID: two.eventID, reference: two.reference, action: one.action)
+        registrations[second] = Registration(combo: one.combo, eventID: one.eventID, reference: one.reference, action: two.action)
+        return true
+    }
+
     private func unregister(id: UInt32) {
         if let current = registrations.removeValue(forKey: id) {
             UnregisterEventHotKey(current.reference)
@@ -92,7 +110,12 @@ final class HotKeyManager {
     }
 
     fileprivate func fire(_ id: UInt32) {
-        registrations.values.first(where: { $0.eventID == id })?.action()
+        guard let registration = registrations.values.first(where: { $0.eventID == id }) else { return }
+        if Self.isRecording {
+            NotificationCenter.default.post(name: .hotKeyPressedWhileRecording, object: registration.combo)
+        } else {
+            registration.action()
+        }
     }
 
     private func ensureHandler() {

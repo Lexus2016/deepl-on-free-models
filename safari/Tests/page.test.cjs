@@ -58,6 +58,7 @@ async function setup(html, translate = async text => text.toUpperCase(), options
       return root;
     };
   });
+  await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
   await page.addScriptTag({path: path.join(__dirname, '../Web/content.js')});
   const command = operation => page.evaluate(operation => { for (const listener of __listeners) { const result = listener({type: 'page-v2', operation, target: 'uk', language: 'uk'}); if (result !== undefined) return result; } }, operation);
   return {page, calls, command};
@@ -396,7 +397,7 @@ test('stop and navigation cancel a pending quota retry / Зупинка й пе�
     const {page,calls,command}=await setup('<p>Bonjour</p>',async()=>({error:'rateLimited',retryAfter:2}));
     try{
       await command('start');await page.waitForFunction(()=>__deepLOFMPage.status().phase==='waiting');
-      if(operation==='stop')await command('stop');else await page.evaluate(()=>dispatchEvent(new Event('popstate')));
+      if(operation==='stop')await command('stop');else await page.evaluate(()=>{history.pushState({},'','/other-page');dispatchEvent(new PopStateEvent('popstate'))});
       await page.waitForTimeout(2200);assert.equal(calls.length,1);assert.equal((await command('status')).active,false);
     }finally{await page.close()}
   }
@@ -610,9 +611,11 @@ test('an old injected object cannot prevent the new engine from loading / Ста
       globalThis.__listeners=[];
       __listeners.push(message=>message.type==='page'?Promise.resolve({phase:'idle'}):undefined);
     });
+    await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
     await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
     await command('start');await settled(page);
-    assert.equal((await command('status')).version,'1.0.10');assert.equal(calls.length,1);
+    assert.equal((await command('status')).version,'1.0.12');assert.equal(calls.length,1);
+    await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
     await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
     assert.equal(await page.evaluate(()=>__listeners.length),2);
   }finally{await page.close()}
@@ -645,6 +648,7 @@ test('Safari target language survives reopening on other pages / Мова збе
         scripting:{executeScript:async()=>{}}
       };
     });
+    await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
     await page.addScriptTag({path:path.join(__dirname,'../Web/popup.js')});
     await page.waitForFunction(()=>!document.getElementById('target').disabled);
     return page;
@@ -689,6 +693,7 @@ test('popup requires a click, shows provider disclosure and fits mobile / Вік
         scripting: {executeScript: async () => { __injections += 1; }}
       };
     });
+    await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
     await page.addScriptTag({path: path.join(__dirname, '../Web/popup.js')});
     await page.waitForFunction(() => !document.getElementById('translate').disabled);
     assert.equal(await page.evaluate(() => __injections), 0);
@@ -871,6 +876,7 @@ test('popup explains local-first routing and labels the active local engine / П
         scripting:{executeScript:async()=>{}}
       };
     });
+    await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
     await page.addScriptTag({path:path.join(__dirname,'../Web/popup.js')});
     await page.waitForFunction(()=>document.querySelector('#provider').textContent==='Apple на пристрої');
     assert.match(await page.locator('#notice').textContent(),/Спочатку пробуємо встановлені мови Apple/);
@@ -889,6 +895,7 @@ test('popup distinguishes scanning, waiting and continuation in both languages /
         const state={phase:phase==='scanning'?'running':phase,scanning:phase==='scanning',active:phase!=='error',hasTranslation:true,error:'connection',completed:1,total:2,retryAttempt:2,retryAt:Date.now()+30000,providerErrors:[{provider:'Groq',error:'rateLimited'},{provider:'Backup',error:'translation'}]};
         globalThis.browser={storage:{local:{get:async()=>({}),set:async()=>{}}},runtime:{sendMessage:async()=>({provider:'Groq',target:'uk',language,ready:true,languages:[{code:'uk',name:'Українська'}]})},tabs:{query:async()=>[{id:1,url:'https://example.test'}],sendMessage:async()=>state},scripting:{executeScript:async()=>{}}};
       },{language,phase});
+      await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
       await page.addScriptTag({path:path.join(__dirname,'../Web/popup.js')});
       const status=page.locator('#status');
       await page.waitForFunction(()=>document.querySelector('#status').textContent.length>0 && !document.querySelector('#restore').hidden);
@@ -905,4 +912,244 @@ test('popup distinguishes scanning, waiting and continuation in both languages /
       await page.screenshot({path:path.join(__dirname,`../../build/qa-audit/ui/${engineName}-${language}-${phase}.png`)});
     }finally{await page.close()}
   }
+});
+
+test('a constantly changing large page still translates and settles / Велика сторінка з постійними змінами перекладається',async()=>{
+  const {page,calls,command}=await setup('<div id="a" style="position:absolute">.</div>'+Array.from({length:5000},(_,i)=>`<div><div><p>Paragraph <b>number</b> ${i} text</p></div></div>`).join(''));
+  try{
+    await page.evaluate(()=>{let i=0;setInterval(()=>{document.querySelector('#a').style.transform=`translateX(${i++%50}px)`},16)});
+    await command('start');
+    await page.waitForFunction(()=>document.querySelector('p').textContent==='PARAGRAPH NUMBER 0 TEXT',null,{timeout:15000});
+    assert.ok(calls.length>0);
+  }finally{await page.close()}
+});
+
+test('rescans skip styles of translated text that left the screen / Повторна перевірка не рахує стилі позаекранного перекладу',async()=>{
+  const {page,command}=await setup('<style>body{margin:0}p{height:40px;margin:0}</style>'+Array.from({length:60},(_,i)=>`<p>Paragraph ${i}</p>`).join('')+'<div style="height:5000px"></div>');
+  try{
+    await command('start');await settled(page);
+    await page.evaluate(()=>scrollTo(0,document.body.scrollHeight));await settled(page);
+    await page.evaluate(()=>{const read=getComputedStyle;globalThis.__styles=0;globalThis.getComputedStyle=(...args)=>{__styles+=1;return read(...args)};dispatchEvent(new Event('resize'))});
+    await settled(page);
+    assert.equal(await page.evaluate(()=>__styles),0);
+  }finally{await page.close()}
+});
+
+test('named submit buttons keep the value sent with the form / Кнопка з іменем зберігає дані форми',async()=>{
+  const {page,calls,command}=await setup('<form><input type="submit" name="action" value="Delete"><input type="submit" value="Continue"><input type="submit" name="" value="Send"></form>');
+  try{
+    await command('start');await settled(page);
+    assert.equal(await page.evaluate(()=>new FormData(document.forms[0],document.querySelector('[name=action]')).get('action')),'Delete');
+    assert.deepEqual(calls.map(call=>call.text),['Continue','Send']);
+  }finally{await page.close()}
+});
+
+test('returning detached text is retranslated from cache and restores the original / Повернутий вузол не перекладається двічі',async()=>{
+  for(const whileDetached of [false,true]){
+    const {page,calls,command}=await setup('<p id="tab">Hello world</p><p>Other</p>',async text=>'UK '+text);
+    try{
+      await command('start');await page.waitForFunction(()=>document.querySelector('#tab').textContent==='UK Hello world');await settled(page);
+      await page.evaluate(()=>{globalThis.tab=document.querySelector('#tab');tab.remove()});await page.waitForTimeout(whileDetached?0:400);
+      if(whileDetached){
+        await command('restore');await page.evaluate(()=>document.body.append(tab));
+      }else{
+        await page.evaluate(()=>document.body.append(tab));
+        await page.waitForFunction(()=>tab.textContent==='UK Hello world');await settled(page);
+        assert.equal(await page.evaluate(()=>tab.textContent),'UK Hello world');
+        assert.deepEqual(calls.map(call=>call.text),['Hello world','Other']);
+        assert.equal((await command('status')).skipped,0);
+        await command('restore');
+      }
+      assert.equal(await page.evaluate(()=>tab.textContent),'Hello world');
+    }finally{await page.close()}
+  }
+});
+
+test('one answer from the other provider does not switch the page / Одна відповідь іншого сервісу не перемикає сторінку',async()=>{
+  const {page,calls,command}=await setup('<p>GitHub</p><p>Deuxième</p>',async text=>({text,usingFallback:false,fallbackRequests:0,provider:'Backup'}));
+  try{
+    await command('start');await settled(page);
+    assert.deepEqual(calls.map(call=>call.useFallback),[false,false]);
+    const state=await command('status');
+    assert.equal(state.failed,0);assert.equal(state.completed,2);assert.equal(state.usingFallback,false);
+  }finally{await page.close()}
+});
+
+test('section links and an identical address keep translating while a route change stops / Розділи сторінки не зупиняють переклад',async()=>{
+  const {page,calls,command}=await setup('<a id="jump" href="#next">Jump</a><p>First</p><div style="height:3000px"></div><p id="next">Second</p>');
+  try{
+    await command('start');await settled(page);
+    await page.evaluate(()=>{history.replaceState({y:1},'',location.href);history.pushState({y:2},'',location.href);dispatchEvent(new PopStateEvent('popstate'))});
+    assert.equal((await command('status')).active,true);
+    await page.locator('#jump').click();
+    await page.waitForFunction(()=>document.querySelector('#next').textContent==='SECOND');
+    assert.equal(new URL(page.url()).hash,'#next');assert.equal((await command('status')).active,true);
+    const count=calls.length;
+    await page.evaluate(()=>{history.pushState({},'','#/orders');dispatchEvent(new PopStateEvent('popstate'))});
+    assert.equal((await command('status')).phase,'stopped');assert.equal(calls.length,count);
+  }finally{await page.close()}
+});
+
+test('starting again after Stop sends only unfinished text / Повторний запуск після зупинки надсилає лише решту',async()=>{
+  let release;
+  const {page,calls,command}=await setup('<p>First</p><p>Second</p>',text=>text==='Second'&&!release?new Promise(resolve=>release=()=>resolve('LATE')):text.toUpperCase());
+  try{
+    await command('start');await page.waitForFunction(()=>__deepLOFMPage.status().total===2);
+    await command('stop');assert.equal(await page.locator('p').first().textContent(),'FIRST');
+    await command('start');await settled(page);release();await page.waitForTimeout(100);
+    assert.deepEqual(calls.map(call=>call.text),['First','Second','Second']);
+    assert.equal(await page.locator('p').last().textContent(),'SECOND');
+    const state=await command('status');assert.equal(state.completed,2);assert.equal(state.total,2);
+    await command('restore');assert.deepEqual(await page.locator('p').allTextContents(),['First','Second']);
+  }finally{await page.close()}
+});
+
+test('repeated labels use one request until provider settings change / Однакові написи перекладаються одним запитом',async()=>{
+  const {page,calls}=await setup('<div>'+'<div><button>Reply</button></div>'.repeat(12)+'</div>');
+  const send=(operation,source)=>page.evaluate(message=>__listeners[0]({type:'page-v2',target:'uk',language:'en',...message}),{operation,source});
+  try{
+    await send('start','one');await settled(page);
+    assert.equal(calls.length,1);assert.ok((await page.locator('button').allTextContents()).every(text=>text==='REPLY'));
+    await send('restore');await send('start','one');await settled(page);assert.equal(calls.length,1);
+    await send('restore');await send('start','two');await settled(page);assert.equal(calls.length,2);
+  }finally{await page.close()}
+});
+
+test('the translation cache is bounded / Кеш перекладів обмежений',async()=>{
+  const {page,calls,command}=await setup('<p>First</p>');
+  try{
+    await command('start');await settled(page);
+    await page.evaluate(()=>{document.body.innerHTML='<style>body{margin:0;font:1px/1px sans-serif}p{margin:0}</style>'+Array.from({length:1000},(_,i)=>`<p style="float:left">w${i}</p>`).join('')});
+    await page.waitForFunction(()=>__deepLOFMPage.status().completed===1001,null,{timeout:20000});
+    const before=calls.length;
+    await page.evaluate(()=>{document.body.innerHTML='<p>w999</p><p>First</p>'});
+    await page.waitForFunction(()=>document.body.textContent==='W999FIRST');
+    assert.equal(calls.length,before+1);
+  }finally{await page.close()}
+});
+
+test('a ticking countdown backs off and then waits for quiet text / Зворотний відлік не надсилає запити без кінця',async()=>{
+  for(const replaceNode of [false,true]){
+    const {page,calls,command}=await setup('<p>Static</p><p id="tick">Ends in 9999 seconds</p>',undefined,{clock:true});
+    try{
+      await command('start');await advanceUntil(page,()=>__deepLOFMPage.status().completed===2);
+      await page.evaluate(replaceNode=>{
+        let left=9999;const tick=document.querySelector('#tick');
+        globalThis.__ticking=setInterval(()=>{const text=`Ends in ${--left} seconds`;if(replaceNode)tick.textContent=text;else tick.firstChild.nodeValue=text},1000);
+      },replaceNode);
+      const run=async seconds=>{for(let index=0;index<seconds*4;index++)await page.clock.runFor(250)};
+      await run(40);const early=calls.length;
+      assert.ok(early>=5&&early<=11,`Requests after 40s: ${early}`);
+      await run(180);const limit=calls.length;
+      assert.ok(limit<=13,`Requests after 220s: ${limit}`);
+      await run(60);assert.equal(calls.length,limit);
+      await page.evaluate(()=>clearInterval(__ticking));await run(35);
+      assert.match(await page.locator('#tick').textContent(),/^ENDS IN/);assert.equal(calls.length,limit+1);
+    }finally{await page.close()}
+  }
+});
+
+test('a site that keeps its own text costs one request and no endless rewriting / Сайт, що повертає свій текст, не створює циклу',async()=>{
+  const {page,calls,command}=await setup('<p id="live">Live</p>');
+  try{
+    await page.evaluate(()=>{globalThis.__rewrites=0;const node=document.querySelector('#live').firstChild;setInterval(()=>{if(node.nodeValue!=='Live'){__rewrites+=1;node.nodeValue='Live'}},20)});
+    await command('start');await page.waitForTimeout(5000);
+    assert.equal(calls.length,1);assert.ok(await page.evaluate(()=>__rewrites)<=15);
+  }finally{await page.close()}
+});
+
+test('a hidden tab sends nothing and continues when shown / Фонова вкладка нічого не надсилає',async()=>{
+  const {page,calls,command}=await setup('<p>First</p>');
+  const show=hidden=>page.evaluate(hidden=>{Object.defineProperty(document,'hidden',{configurable:true,value:hidden});document.dispatchEvent(new Event('visibilitychange'))},hidden);
+  try{
+    await command('start');await settled(page);await show(true);
+    await page.evaluate(()=>{const p=document.createElement('p');p.textContent='Second';document.body.append(p)});
+    await page.waitForTimeout(500);assert.equal(calls.length,1);
+    await show(false);await page.waitForFunction(()=>document.querySelectorAll('p')[1].textContent==='SECOND');
+    assert.equal(calls.length,2);
+  }finally{await page.close()}
+});
+
+test('a lost native reply times out with a loading message and can continue / Втрачена відповідь не блокує переклад',async()=>{
+  let lost=true;
+  const {page,calls}=await setup('<p>First</p>',text=>lost?new Promise(()=>{}):text.toUpperCase(),{clock:true});
+  const start=()=>page.evaluate(()=>__listeners[0]({type:'page-v2',operation:'start',target:'uk',language:'en',timeout:35}));
+  try{
+    await start();for(let tick=0;tick<100&&!calls.length;tick++)await page.clock.runFor(10);
+    await page.clock.runFor(33000);assert.equal(await page.evaluate(()=>__deepLOFMPage.status().phase),'running');
+    await page.clock.runFor(2100);await advanceUntil(page,()=>__deepLOFMPage.status().phase==='error');
+    assert.equal(await page.evaluate(()=>__deepLOFMPage.status().error),'timeout');
+    const label=await page.locator('[data-deepl-ofm-progress]').getAttribute('aria-label');
+    assert.match(label,/slow or still loading/);assert.doesNotMatch(label,/connect/i);
+    lost=false;await start();await advanceUntil(page,()=>document.querySelector('p').textContent==='FIRST');
+  }finally{await page.close()}
+});
+
+test('a rate-limit pause is announced once while the visible countdown runs / Паузу оголошуємо один раз',async()=>{
+  const {page,command}=await setup('<p>Bonjour</p>',async()=>({error:'rateLimited',retryAfter:30}),{captureProgressShadow:true});
+  try{
+    await command('start');await page.waitForFunction(()=>__deepLOFMPage.status().phase==='waiting');
+    const read=()=>page.evaluate(()=>({label:document.querySelector('[data-deepl-ofm-progress]').getAttribute('aria-label'),text:__progressRoot.querySelector('span').textContent,hidden:__progressRoot.querySelector('span').getAttribute('aria-hidden')}));
+    const first=await read();await page.waitForTimeout(1500);const second=await read();
+    assert.equal(second.label,first.label);assert.match(second.label,/30/);assert.notEqual(second.text,first.text);assert.equal(second.hidden,'true');
+  }finally{await page.close()}
+});
+
+test('popup and badge support all nine app languages / Панель і плашка мають усі дев’ять мов',async()=>{
+  const languages=['en','uk','ru','de','fr','es','pl','pt','it'];
+  const {page}=await setup('<p>Bonjour</p>');
+  try{
+    const all=await page.evaluate(()=>__deepLOFMStrings);
+    assert.deepEqual(Object.keys(all).sort(),[...languages].sort());
+    const holes=text=>(text.match(/\{\w+\}/g)||[]).sort();
+    for(const language of languages)for(const key of Object.keys(all.en)){
+      assert.ok(all[language][key]?.trim(),`${language}.${key}`);assert.deepEqual(holes(all[language][key]),holes(all.en[key]),`${language}.${key}`);
+      if(language!=='en'&&!['local'].includes(key))assert.notEqual(all[language][key],all.en[key],`${language}.${key}`);
+    }
+    for(const language of languages){
+      const label=await page.evaluate(language=>{for(const listener of __listeners){listener({type:'page-v2',operation:'start',target:'uk',language});listener({type:'page-v2',operation:'stop'})}return document.querySelector('[data-deepl-ofm-progress]').getAttribute('aria-label')},language);
+      assert.ok(label.startsWith(all[language].badgeStopped),`${language}: ${label}`);
+    }
+    for(const language of languages){
+      const popup=await browser.newPage({viewport:{width:320,height:700}});
+      try{
+        await popup.goto(origin);await popup.setContent(await fs.readFile(path.join(__dirname,'../Web/popup.html'),'utf8'));
+        await popup.addStyleTag({path:path.join(__dirname,'../Web/popup.css')});
+        await popup.evaluate(language=>{
+          globalThis.__sent=[];globalThis.__files=[];
+          globalThis.browser={storage:{local:{get:async()=>({}),set:async()=>{}}},runtime:{sendMessage:async()=>({provider:'Groq',target:'uk',language,ready:true,source:'abc',timeout:35,languages:[{code:'uk',name:'Українська'}]})},
+            tabs:{query:async()=>[{id:1,url:'https://example.test'}],sendMessage:async(_,message)=>{__sent.push(message);return message.type==='page-v2'?{phase:'error',error:'timeout',active:false,hasTranslation:true,completed:1,total:2,providerErrors:[{provider:'Groq',error:'timeout'}]}:undefined}},
+            scripting:{executeScript:async options=>{__files.push(...options.files)}}};
+        },language);
+        await popup.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
+        await popup.addScriptTag({path:path.join(__dirname,'../Web/popup.js')});
+        await popup.waitForFunction(()=>!document.querySelector('#restore').hidden);
+        assert.equal(await popup.locator('#translate').textContent(),all[language].resume);
+        assert.equal(await popup.locator('#notice').textContent(),all[language].notice);
+        const status=await popup.locator('#status').textContent();
+        assert.ok(status.startsWith(all[language].timeout)&&status.includes(all[language].reason_timeout),status);
+        assert.ok(await popup.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),language);
+        await popup.locator('#translate').click();await popup.waitForFunction(()=>__sent.some(message=>message.operation==='start'));
+        assert.deepEqual(await popup.evaluate(()=>__files),['strings.js','content.js']);
+        const sent=await popup.evaluate(()=>__sent.find(message=>message.operation==='start'));
+        assert.equal(sent.source,'abc');assert.equal(sent.timeout,35);assert.equal(sent.language,language);
+      }finally{await popup.close()}
+    }
+  }finally{await page.close()}
+});
+
+test('source line breaks are sent as spaces, preformatted ones are kept / Переноси коду сторінки надсилаємо як пробіли',async()=>{
+  const {page,calls,command}=await setup('<p id="a">The main\n      room is being\n      repaired.</p><p id="b">Read the\n   <a href="/x">whole\n   story</a> now.</p><p id="c" style="white-space:pre-wrap">First line\nSecond line</p>');
+  await command('start');
+  await page.waitForFunction(()=>document.querySelector('#c').textContent.includes('SECOND LINE'));
+  const texts=calls.filter(call=>call.operation==='translate').map(call=>call.text);
+  assert.ok(texts.includes('The main room is being repaired.'),JSON.stringify(texts));
+  assert.ok(texts.includes('Read the whole story now.'),JSON.stringify(texts));
+  assert.ok(texts.includes('First line\nSecond line'),JSON.stringify(texts));
+  const linked=calls.find(call=>call.runs);assert.equal(linked.runs.join(''),linked.text);
+  assert.equal(await page.textContent('#a'),'THE MAIN ROOM IS BEING REPAIRED.');
+  await command('restore');
+  assert.equal(await page.textContent('#a'),'The main\n      room is being\n      repaired.');
+  assert.equal(await page.textContent('#b a'),'whole\n   story');
+  await page.close();
 });

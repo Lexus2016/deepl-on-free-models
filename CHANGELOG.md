@@ -4,6 +4,30 @@ All notable changes to DeepL-oFM. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.10] (2026-12-22)
+
+Mac and Windows now share the version number. Mac 2.0.10 (24), Windows 2.0.10, Safari extension 1.0.12, iPhone direct build 2.0.6 (23).
+
+- Correct translations such as "I recommend this restaurant" are no longer rejected, and a real opening word ("Of course, …") is no longer cut off.
+- Finished paragraphs appear at once. After an error or Stop they stay, marked as incomplete; partly translated files can be saved.
+- Lines are translated in blocks, sentences broken by line wraps as a whole. Cloud providers get up to three requests at a time.
+- Mac: undo works after the text was replaced, Windows-1251 files are read correctly, a damaged history no longer blocks saving, and a shortcut that is taken is shown in the status bar.
+- Windows: changed shortcuts are saved, also when recorded on a Cyrillic layout; a minimised window comes back; "Copied" appears only after a real copy; local servers bypass the system proxy. New installs use Ctrl+Alt+D for the selection, because Ctrl+Alt+C types "ć" on a Polish keyboard. Existing shortcuts stay as they are.
+- Safari: large pages that change constantly are translated, repeated labels are cached, hidden tabs send nothing, and named submit buttons keep their form value. The extension supports all nine app languages.
+- iPhone and iPad: Replace and Copy keep list numbers and dashes.
+
+### Українською
+
+Mac і Windows тепер мають спільний номер версії. Mac 2.0.10 (24), Windows 2.0.10, розширення Safari 1.0.12, пряма збірка iPhone 2.0.6 (23).
+
+- Правильні переклади на кшталт «I recommend this restaurant» більше не відхиляються, а справжнє вступне слово («Звичайно, …») не зникає.
+- Готові абзаци видно одразу. Після помилки або «Зупинити» вони лишаються з позначкою «неповний»; частково перекладений файл можна зберегти.
+- Рядки перекладаються блоками, розірвані переносами речення йдуть цілими. Хмарні сервіси отримують до трьох запитів одночасно.
+- Mac: скасування працює після заміни тексту, файли Windows-1251 читаються правильно, пошкоджена історія не блокує запис, а зайняту комбінацію видно в рядку стану.
+- Windows: змінені комбінації зберігаються, зокрема записані на кириличній розкладці; згорнуте вікно відновлюється; «Скопійовано» з'являється лише після справжнього копіювання; локальні сервери обходять системний проксі. Нові встановлення використовують Ctrl+Alt+D для виділеного тексту, бо Ctrl+Alt+C на польській клавіатурі друкує «ć». Наявні комбінації не змінюються.
+- Safari: перекладаються великі сторінки, що постійно змінюються, однакові написи беруться з пам'яті, фонові вкладки нічого не надсилають, а кнопки форм з іменем зберігають своє значення. Розширення підтримує всі дев'ять мов застосунку.
+- iPhone та iPad: «Замінити» і «Копіювати» зберігають номери списків і риски.
+
 ## [Windows 2.0.7] (2026-12-10)
 
 Windows only. The Mac, iPhone and Safari builds are unchanged (Mac stays at 2.0.9).

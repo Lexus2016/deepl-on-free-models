@@ -27,7 +27,7 @@ trap 'rm -rf "$PROFILE" "$OUTPUT"' EXIT
 
 "$BROWSER" --headless=new --disable-gpu --no-sandbox \
   --allow-file-access-from-files --no-first-run \
-  --user-data-dir="$PROFILE" --virtual-time-budget=15000 \
+  --user-data-dir="$PROFILE" --virtual-time-budget=60000 \
   --dump-dom "file://$PWD/probe-defects.html" >"$OUTPUT" 2>/dev/null || {
     echo "headless Chrome failed to render the probe" >&2
     exit 1

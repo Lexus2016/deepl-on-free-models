@@ -14,6 +14,16 @@ use log::debug;
 use super::html::{html_to_markdown, looks_like_html};
 use super::rtf::rtf_to_markdown;
 
+/// Attempts to write the clipboard; each one waits about 25 ms inside `arboard`.
+const WRITE_ATTEMPTS: u32 = 4;
+/// Pause between two attempts.
+const WRITE_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// The clipboard could not be written.
+#[derive(Debug, thiserror::Error)]
+#[error("clipboard: {0}")]
+pub struct ClipboardError(pub String);
+
 /// Pick Markdown from the clipboard flavours that are available.
 ///
 /// Mirrors the Python `mime_to_markdown`: HTML wins over RTF, an empty or
@@ -80,23 +90,37 @@ pub fn clipboard_text() -> Option<String> {
 /// The HTML flavour also carries `text` as its plain-text alternative.  `rtf`
 /// is accepted for API compatibility but `arboard` cannot publish a `text/rtf`
 /// flavour, so it is ignored with a debug log.
-pub fn set_clipboard_text(text: &str, html: Option<&str>, rtf: Option<&str>) {
-    let mut clipboard = match Clipboard::new() {
-        Ok(clipboard) => clipboard,
-        Err(error) => {
-            debug!("clipboard is unavailable: {error}");
-            return;
-        }
-    };
-    let result = match html {
-        Some(html) => clipboard.set_html(html, Some(text)),
-        None => clipboard.set_text(text),
-    };
-    if let Err(error) = result {
-        debug!("could not write the clipboard: {error}");
-    }
+///
+/// # Errors
+///
+/// The clipboard belongs to one program at a time. When another one does not
+/// give it up in time nothing is copied, and the caller has to say so.
+pub fn set_clipboard_text(
+    text: &str,
+    html: Option<&str>,
+    rtf: Option<&str>,
+) -> Result<(), ClipboardError> {
     if rtf.is_some() {
         debug!("arboard cannot publish a text/rtf clipboard flavour; ignoring RTF");
+    }
+    let mut attempt = 0;
+    loop {
+        let result = Clipboard::new().and_then(|mut clipboard| match html {
+            Some(html) => clipboard.set_html(html, Some(text)),
+            None => clipboard.set_text(text),
+        });
+        match result {
+            Ok(()) => return Ok(()),
+            Err(error) if attempt + 1 < WRITE_ATTEMPTS => {
+                debug!("could not write the clipboard, trying again: {error}");
+                attempt += 1;
+                std::thread::sleep(WRITE_PAUSE);
+            }
+            Err(error) => {
+                log::warn!("could not write the clipboard: {error}");
+                return Err(ClipboardError(error.to_string()));
+            }
+        }
     }
 }
 

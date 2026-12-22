@@ -165,6 +165,8 @@ fn run_cli(sandbox: &Sandbox, args: &[&str]) -> Output {
         .env("APPDATA", sandbox.path())
         .env("LOCALAPPDATA", sandbox.path())
         .env("HOME", sandbox.path())
+        // `HOME` does not redirect the Keychain or the Credential Manager.
+        .env("OFM_FILE_SECRETS", "1")
         .env("OFM_LOG", "warn");
     command.output().expect("run the ofm binary")
 }
@@ -237,6 +239,8 @@ fn reads_the_text_from_standard_input() {
         .env("XDG_CONFIG_HOME", sandbox.path())
         .env("APPDATA", sandbox.path())
         .env("HOME", sandbox.path())
+        // `HOME` does not redirect the Keychain or the Credential Manager.
+        .env("OFM_FILE_SECRETS", "1")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

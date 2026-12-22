@@ -4,6 +4,14 @@ Translate text with a cloud provider or an OpenAI-compatible server on your
 network. Read the result as formatted text, plain text or Markdown. You can
 copy or share it from the result panel.
 
+Finished parts appear while the rest is still translating. After **Stop** or an
+error they stay on screen marked as incomplete; they are not saved to history
+and cannot replace the selected text in another app.
+
+Готові частини з'являються, поки решта ще перекладається. Після зупинки або
+помилки вони лишаються на екрані з позначкою про неповний переклад; в історію
+не потрапляють і не замінюють виділений текст в іншій програмі.
+
 ## Installed Apple models / Встановлені моделі Apple
 
 On iOS 26+ the app can translate with installed Apple language models before

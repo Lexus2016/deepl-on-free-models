@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0186F58BE7D4BE3A04B5F3D4 /* strings.js in Resources */ = {isa = PBXBuildFile; fileRef = C7D6C1EFAE7CEEF619E52B15 /* strings.js */; };
 		02757E91E0CA5CB0884EB431 /* TranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CDD685FE41F2F5A51FDD94D /* TranslationService.swift */; };
 		049DD6BB8DAA341407AE2CC3 /* TranslationModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37A9542E4703AEE9BF017B98 /* TranslationModel.swift */; };
 		060AF51055E9706710A78928 /* SystemTranslationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C4FA62A9A2EA1A04A046D49 /* SystemTranslationUITests.swift */; };
@@ -41,14 +42,18 @@
 		41772646E31CB45C99ECA7DA /* OutputSanitizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D6C82962C36FF08F8D58E2B /* OutputSanitizer.swift */; };
 		42EE6393AFBC121015BB9D4C /* ShareTranslation.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A82EC80B4488321AC2633494 /* ShareTranslation.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		4C805E3871E30E3D76437430 /* SafariExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6047E64D3F81C2848923F292 /* SafariExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		4D7AA832ACECDF5DB23F4D47 /* SafariRequestsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70435A2206F9547D37782725 /* SafariRequestsTests.swift */; };
 		4E4E7E4872A1804746DBA19B /* content.js in Resources */ = {isa = PBXBuildFile; fileRef = 0ABDC9AB7822E57174227AEA /* content.js */; };
 		504F7E64920FF8D71DF2F5E2 /* Language.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4AAD4BED7D8636F4EA3E8CC /* Language.swift */; };
+		51418A217229A126E0A2B3AD /* SafariRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A078A474C230AF7D7ADB2627 /* SafariRequests.swift */; };
 		563EFD18954975DE2792FC30 /* popup.js in Resources */ = {isa = PBXBuildFile; fileRef = 045411A198991A576208333C /* popup.js */; };
+		563FDDD2364381B2D0835768 /* PartialTranslationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2FEAD272DD369E112A18A64 /* PartialTranslationTests.swift */; };
 		5797B1CD52EFAEFE3A0FA162 /* TokenRestorer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 248AAACCEC59C642AC115E11 /* TokenRestorer.swift */; };
 		5AE0A6EFE4C18B4675F1BBEF /* BackendConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70CCD49952BBC7418FA74386 /* BackendConfig.swift */; };
 		6101B4F99DFF7AB09266F5AF /* IOSMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE750E49B83C637528711F92 /* IOSMarkdown.swift */; };
 		650C8ECAAB100E861364B35F /* ResultViewMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5281FCE74BC42083D95B07AD /* ResultViewMode.swift */; };
 		666BC0D95F642B2091AE2539 /* TranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CDD685FE41F2F5A51FDD94D /* TranslationService.swift */; };
+		66EE5ABACC18D20D92AFD53C /* IOSNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 842326815F1108AB63C9D236 /* IOSNotice.swift */; };
 		67B0BB4C6CAAEBD1394DA0A0 /* TokenRestorer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 248AAACCEC59C642AC115E11 /* TokenRestorer.swift */; };
 		74C3F89367854A54F6EA0676 /* Provider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ED9E1D10D3DB9CBFFB28814 /* Provider.swift */; };
 		74CBFFBBC8C7CB9246387FFF /* MarkdownDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = EACB500084A97299D7E21422 /* MarkdownDetector.swift */; };
@@ -58,6 +63,7 @@
 		7DFEA22A4EDDBBC5F0881C74 /* TranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CDD685FE41F2F5A51FDD94D /* TranslationService.swift */; };
 		7F98925A32387071F5288FF8 /* IOSSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FBE39315FA0B1F66A105427 /* IOSSettingsView.swift */; };
 		7FD01EA223C61EF8E14D9010 /* InlineTranslationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F05E61A62FC7326D257BF2CE /* InlineTranslationView.swift */; };
+		818E7013FDBDE02EE42E7E4C /* SafariRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A078A474C230AF7D7ADB2627 /* SafariRequests.swift */; };
 		85CF46959061792C855A5CC7 /* TokenRestorer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 248AAACCEC59C642AC115E11 /* TokenRestorer.swift */; };
 		892F32681EF8076C5E76B310 /* Provider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ED9E1D10D3DB9CBFFB28814 /* Provider.swift */; };
 		89E9ED18EAA8F9A32AE635EC /* InlineTranslationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F05E61A62FC7326D257BF2CE /* InlineTranslationView.swift */; };
@@ -85,6 +91,7 @@
 		D45B18668053D7E550063B21 /* SystemTranslationViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00DD1C19F111EDA2DE8B5F9F /* SystemTranslationViewTests.swift */; };
 		D4E640948213B16AEFDB421B /* AppleTranslationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D0B089B078E92DC821C3A8A /* AppleTranslationEngine.swift */; };
 		DE8ECCEDDE172C986B9B562E /* Language.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4AAD4BED7D8636F4EA3E8CC /* Language.swift */; };
+		E287567DFB8AB5ED183C34E6 /* IOSNoticeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33F3E85FA9C8C4C369E593E5 /* IOSNoticeTests.swift */; };
 		E30134174448BE3EC41BD270 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = D782893E5ABBCDCDF427B880 /* InfoPlist.strings */; };
 		E6561233E428C56AB209B905 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 03BC8459E7DD13BEE14B1C3E /* manifest.json */; };
 		E6C81E63FD4607C6AB9B8A1D /* BackendConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70CCD49952BBC7418FA74386 /* BackendConfig.swift */; };
@@ -171,6 +178,7 @@
 		126D1871234695F0209DAD14 /* DeepL_oFMApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepL_oFMApp.swift; sourceTree = "<group>"; };
 		1D6C82962C36FF08F8D58E2B /* OutputSanitizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutputSanitizer.swift; sourceTree = "<group>"; };
 		248AAACCEC59C642AC115E11 /* TokenRestorer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenRestorer.swift; sourceTree = "<group>"; };
+		33F3E85FA9C8C4C369E593E5 /* IOSNoticeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSNoticeTests.swift; sourceTree = "<group>"; };
 		37A9542E4703AEE9BF017B98 /* TranslationModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationModel.swift; sourceTree = "<group>"; };
 		3BA38BFFB74B59ACEF11F8C6 /* WriteStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteStore.swift; sourceTree = "<group>"; };
 		3E5A335312FA6E1FAB234B8E /* TranslationProvider.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.extensionkit-extension"; includeInIndex = 0; path = TranslationProvider.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -183,15 +191,19 @@
 		6047E64D3F81C2848923F292 /* SafariExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = SafariExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		628EC995DDFBF85C9B4585D1 /* SafariWebExtensionHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariWebExtensionHandler.swift; sourceTree = "<group>"; };
 		6E48472DBD239421D9D4AEF3 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		70435A2206F9547D37782725 /* SafariRequestsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariRequestsTests.swift; sourceTree = "<group>"; };
 		70CCD49952BBC7418FA74386 /* BackendConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackendConfig.swift; sourceTree = "<group>"; };
 		790F14D151AD92531E3D125E /* SystemTranslationSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemTranslationSettings.swift; sourceTree = "<group>"; };
 		7CDD685FE41F2F5A51FDD94D /* TranslationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationService.swift; sourceTree = "<group>"; };
+		842326815F1108AB63C9D236 /* IOSNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSNotice.swift; sourceTree = "<group>"; };
 		8D20939995B093A189DC3085 /* popup.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = popup.css; sourceTree = "<group>"; };
 		8D5730B9AF3B49DE7950EA46 /* SafariTranslationBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariTranslationBridge.swift; sourceTree = "<group>"; };
 		8D81343C41D560A44FC19A18 /* DeepL-oFMUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = "DeepL-oFMUITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		939F112BA727D880B5B394EF /* IOSHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSHistoryView.swift; sourceTree = "<group>"; };
 		97B5D72D9D0D7CF6FE6DCAD0 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		9D0B089B078E92DC821C3A8A /* AppleTranslationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleTranslationEngine.swift; sourceTree = "<group>"; };
+		A078A474C230AF7D7ADB2627 /* SafariRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariRequests.swift; sourceTree = "<group>"; };
+		A2FEAD272DD369E112A18A64 /* PartialTranslationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PartialTranslationTests.swift; sourceTree = "<group>"; };
 		A41FD10B8EE467E7832B5E45 /* DeepL-oFMTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = "DeepL-oFMTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A82EC80B4488321AC2633494 /* ShareTranslation.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ShareTranslation.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		AAD6159E18FF38C64C979421 /* TranslationProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationProvider.swift; sourceTree = "<group>"; };
@@ -199,6 +211,7 @@
 		BE492050CCA89A8014E0185C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		BE750E49B83C637528711F92 /* IOSMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSMarkdown.swift; sourceTree = "<group>"; };
 		C6C052B3883DC05096A4EFD2 /* HistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryStore.swift; sourceTree = "<group>"; };
+		C7D6C1EFAE7CEEF619E52B15 /* strings.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = strings.js; sourceTree = "<group>"; };
 		CEADB95451B0DDE61ED3A7EA /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		CEB6260437BAD3D1BE93CD1F /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		CFBCC11B8FD2219013BAC97E /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
@@ -227,6 +240,9 @@
 		082912B883D0EEDA6AD667D0 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				33F3E85FA9C8C4C369E593E5 /* IOSNoticeTests.swift */,
+				A2FEAD272DD369E112A18A64 /* PartialTranslationTests.swift */,
+				70435A2206F9547D37782725 /* SafariRequestsTests.swift */,
 				00DD1C19F111EDA2DE8B5F9F /* SystemTranslationViewTests.swift */,
 			);
 			path = Tests;
@@ -298,6 +314,7 @@
 				8D20939995B093A189DC3085 /* popup.css */,
 				5C0C88529E11E855F40CAB7D /* popup.html */,
 				045411A198991A576208333C /* popup.js */,
+				C7D6C1EFAE7CEEF619E52B15 /* strings.js */,
 			);
 			path = Web;
 			sourceTree = "<group>";
@@ -367,6 +384,7 @@
 			isa = PBXGroup;
 			children = (
 				BE492050CCA89A8014E0185C /* Info.plist */,
+				A078A474C230AF7D7ADB2627 /* SafariRequests.swift */,
 				628EC995DDFBF85C9B4585D1 /* SafariWebExtensionHandler.swift */,
 			);
 			path = Native;
@@ -392,6 +410,7 @@
 				126D1871234695F0209DAD14 /* DeepL_oFMApp.swift */,
 				939F112BA727D880B5B394EF /* IOSHistoryView.swift */,
 				BE750E49B83C637528711F92 /* IOSMarkdown.swift */,
+				842326815F1108AB63C9D236 /* IOSNotice.swift */,
 				E6B300ABEDE240C2271C2159 /* IOSSettings.swift */,
 				4FBE39315FA0B1F66A105427 /* IOSSettingsView.swift */,
 				ADE8E67FEE5EBA19B94C952C /* IOSTheme.swift */,
@@ -600,6 +619,7 @@
 				CDF0A4E25DE7DC48EFD4AFE2 /* popup.css in Resources */,
 				20A10F916F013434B3FC0F32 /* popup.html in Resources */,
 				563EFD18954975DE2792FC30 /* popup.js in Resources */,
+				0186F58BE7D4BE3A04B5F3D4 /* strings.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -628,6 +648,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E287567DFB8AB5ED183C34E6 /* IOSNoticeTests.swift in Sources */,
+				563FDDD2364381B2D0835768 /* PartialTranslationTests.swift in Sources */,
+				4D7AA832ACECDF5DB23F4D47 /* SafariRequestsTests.swift in Sources */,
 				D45B18668053D7E550063B21 /* SystemTranslationViewTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -666,6 +689,7 @@
 				F1461653C30F0345C0EB19E9 /* OutputSanitizer.swift in Sources */,
 				FD42BBA41AB2D97C274A3238 /* Prompt.swift in Sources */,
 				892F32681EF8076C5E76B310 /* Provider.swift in Sources */,
+				51418A217229A126E0A2B3AD /* SafariRequests.swift in Sources */,
 				B4BC3021117E3A18D6764291 /* SafariTranslationBridge.swift in Sources */,
 				7B279143124A41207D71700A /* SafariWebExtensionHandler.swift in Sources */,
 				1AA6CCE1B4B846DE3DEA667C /* SystemTranslationSettings.swift in Sources */,
@@ -708,6 +732,7 @@
 				CA7A9E8648D21B8D45E7B1C8 /* HistoryStore.swift in Sources */,
 				78B8B63AC1CD1E743E0329B4 /* IOSHistoryView.swift in Sources */,
 				6101B4F99DFF7AB09266F5AF /* IOSMarkdown.swift in Sources */,
+				66EE5ABACC18D20D92AFD53C /* IOSNotice.swift in Sources */,
 				3145B51336C3DE30FF7B00D0 /* IOSSettings.swift in Sources */,
 				7F98925A32387071F5288FF8 /* IOSSettingsView.swift in Sources */,
 				8EDFE9C03400F8A257CBE446 /* IOSTheme.swift in Sources */,
@@ -722,6 +747,7 @@
 				2B6739617C792106B957F7D0 /* Provider.swift in Sources */,
 				650C8ECAAB100E861364B35F /* ResultViewMode.swift in Sources */,
 				30C2A053B6CB221562D92735 /* SafariExtensionSetupView.swift in Sources */,
+				818E7013FDBDE02EE42E7E4C /* SafariRequests.swift in Sources */,
 				B96F994BD18F80DD09D43965 /* SafariTranslationBridge.swift in Sources */,
 				08317C75CA1E04D303382829 /* SystemTranslationSettings.swift in Sources */,
 				165ED294554050E8D8C4CB8A /* SystemTranslationView.swift in Sources */,
@@ -835,7 +861,7 @@
 				CODE_SIGN_ENTITLEMENTS = "DeepL-oFM/DeepL-oFM.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 23;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "DeepL-oFM/Info.plist";
@@ -843,7 +869,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.0.5;
+				MARKETING_VERSION = 2.0.6;
 				PRODUCT_BUNDLE_IDENTIFIER = ua.admin.hymt.ios;
 				PRODUCT_NAME = "DeepL-oFM";
 				SDKROOT = iphoneos;
@@ -916,7 +942,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = TranslationProvider/TranslationProvider.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 23;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = TranslationProvider/Info.plist;
@@ -925,7 +951,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.0.5;
+				MARKETING_VERSION = 2.0.6;
 				PRODUCT_BUNDLE_IDENTIFIER = "ua.admin.hymt.ios.translation-provider";
 				PRODUCT_NAME = TranslationProvider;
 				SDKROOT = iphoneos;
@@ -959,7 +985,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = TranslationProvider/TranslationProvider.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 23;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../safari/Native/Info.plist;
@@ -968,7 +994,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.0.5;
+				MARKETING_VERSION = 2.0.6;
 				PRODUCT_BUNDLE_IDENTIFIER = ua.admin.hymt.ios.safari;
 				PRODUCT_NAME = SafariExtension;
 				SDKROOT = iphoneos;
@@ -1001,7 +1027,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = TranslationProvider/TranslationProvider.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 23;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ShareTranslation/Info.plist;
@@ -1010,7 +1036,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.0.5;
+				MARKETING_VERSION = 2.0.6;
 				PRODUCT_BUNDLE_IDENTIFIER = "ua.admin.hymt.ios.share-translation";
 				PRODUCT_NAME = ShareTranslation;
 				SDKROOT = iphoneos;
@@ -1044,7 +1070,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = TranslationProvider/TranslationProvider.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 23;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = TranslationProvider/Info.plist;
@@ -1053,7 +1079,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.0.5;
+				MARKETING_VERSION = 2.0.6;
 				PRODUCT_BUNDLE_IDENTIFIER = "ua.admin.hymt.ios.translation-provider";
 				PRODUCT_NAME = TranslationProvider;
 				SDKROOT = iphoneos;
@@ -1069,7 +1095,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = TranslationProvider/TranslationProvider.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 23;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ShareTranslation/Info.plist;
@@ -1078,7 +1104,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.0.5;
+				MARKETING_VERSION = 2.0.6;
 				PRODUCT_BUNDLE_IDENTIFIER = "ua.admin.hymt.ios.share-translation";
 				PRODUCT_NAME = ShareTranslation;
 				SDKROOT = iphoneos;
@@ -1095,7 +1121,7 @@
 				CODE_SIGN_ENTITLEMENTS = "DeepL-oFM/DeepL-oFM.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 23;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "DeepL-oFM/Info.plist";
@@ -1103,7 +1129,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.0.5;
+				MARKETING_VERSION = 2.0.6;
 				PRODUCT_BUNDLE_IDENTIFIER = ua.admin.hymt.ios;
 				PRODUCT_NAME = "DeepL-oFM";
 				SDKROOT = iphoneos;
@@ -1135,7 +1161,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = TranslationProvider/TranslationProvider.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 23;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../safari/Native/Info.plist;
@@ -1144,7 +1170,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.0.5;
+				MARKETING_VERSION = 2.0.6;
 				PRODUCT_BUNDLE_IDENTIFIER = ua.admin.hymt.ios.safari;
 				PRODUCT_NAME = SafariExtension;
 				SDKROOT = iphoneos;

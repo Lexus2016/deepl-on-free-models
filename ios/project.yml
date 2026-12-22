@@ -28,6 +28,7 @@ targets:
       - path: ../Sources/HyMT/Services/AppleTranslationEngine.swift
       - path: ../Sources/HyMT/Services/TranslationService.swift
       - path: ../Sources/HyMT/Services/SafariTranslationBridge.swift
+      - path: ../safari/Native/SafariRequests.swift
       - path: ../Sources/HyMT/Services/HistoryStore.swift
       - path: ../Sources/HyMT/Services/WriteStore.swift
       - path: ../Sources/HyMT/Support/Keychain.swift
@@ -59,8 +60,8 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
-        MARKETING_VERSION: "2.0.5"
-        CURRENT_PROJECT_VERSION: "20"
+        MARKETING_VERSION: "2.0.6"
+        CURRENT_PROJECT_VERSION: "23"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
   TranslationProvider:
@@ -97,8 +98,8 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         SUPPORTS_MACCATALYST: NO
-        MARKETING_VERSION: "2.0.5"
-        CURRENT_PROJECT_VERSION: "20"
+        MARKETING_VERSION: "2.0.6"
+        CURRENT_PROJECT_VERSION: "23"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
   ShareTranslation:
@@ -135,8 +136,8 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         SUPPORTS_MACCATALYST: NO
-        MARKETING_VERSION: "2.0.5"
-        CURRENT_PROJECT_VERSION: "20"
+        MARKETING_VERSION: "2.0.6"
+        CURRENT_PROJECT_VERSION: "23"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
   SafariExtension:
@@ -169,8 +170,8 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         SUPPORTS_MACCATALYST: NO
-        MARKETING_VERSION: "2.0.5"
-        CURRENT_PROJECT_VERSION: "20"
+        MARKETING_VERSION: "2.0.6"
+        CURRENT_PROJECT_VERSION: "23"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
   DeepL-oFMTests:

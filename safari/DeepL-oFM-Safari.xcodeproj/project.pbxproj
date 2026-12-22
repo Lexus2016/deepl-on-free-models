@@ -50,6 +50,7 @@
 		6A5AA375FDD8B7B92129ED89 /* FileTranslationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 714DDF8BE8400E2FFF152649 /* FileTranslationStore.swift */; };
 		6F4F166B416B5189B68FEEF8 /* Prompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E56A199E1B1E40407AA015D /* Prompt.swift */; };
 		70D0D4A4C1E257B281F25878 /* TranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 026A597401D941FA09EA20F9 /* TranslationService.swift */; };
+		71C28F03A3522442B742143A /* SafariRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 440FA321E46A89D8CF737BDF /* SafariRequests.swift */; };
 		744DEE90EAF165B6410FBE61 /* Language.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF36D4DF74A9B343D104C38D /* Language.swift */; };
 		75E14A0C86B4A9CC731575A9 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = C3B160EEE3A5B30EB3C62CD8 /* manifest.json */; };
 		818979DF838F5F2CAB900221 /* ModelCatalogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 236BF6B6CED5A9883020EA9D /* ModelCatalogView.swift */; };
@@ -64,6 +65,7 @@
 		C8D3284C18F4D5009FDD5FDF /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = F070FB338384CFE62CEA6930 /* Localization.swift */; };
 		CB3997147A364FCD45D63F40 /* MarkdownDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = F708DEF208FE29BAAB754AF6 /* MarkdownDetector.swift */; };
 		CF4B0667827F378347642320 /* BackendConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64DE38A6CDBD15EF34553AA9 /* BackendConfig.swift */; };
+		D07C4DB9F103C987C632CBE2 /* strings.js in Resources */ = {isa = PBXBuildFile; fileRef = 3825456916726689007CA3E8 /* strings.js */; };
 		D13B50A66CC18561ACF5850B /* SafariWebExtensionHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = C111ADBC4B23B2B0147EC59D /* SafariWebExtensionHandler.swift */; };
 		D43C95244240E94D0A4043ED /* popup.html in Resources */ = {isa = PBXBuildFile; fileRef = CB535A3F6C2929FE69744393 /* popup.html */; };
 		DDC5379927694B25EB111306 /* SystemTranslationSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ACE3254C516CDE9BFE0A21A /* SystemTranslationSettings.swift */; };
@@ -111,6 +113,8 @@
 		236BF6B6CED5A9883020EA9D /* ModelCatalogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelCatalogView.swift; sourceTree = "<group>"; };
 		250760D2AF056E6CF436E14F /* DeepL-oFM.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "DeepL-oFM.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		2DC72914A486BBB148AE92C1 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		3825456916726689007CA3E8 /* strings.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = strings.js; sourceTree = "<group>"; };
+		440FA321E46A89D8CF737BDF /* SafariRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariRequests.swift; sourceTree = "<group>"; };
 		4BA392D46342ADA90A0079E9 /* SafariExtensionSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariExtensionSetupView.swift; sourceTree = "<group>"; };
 		4E5DA408E4CB417AA94F1544 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
 		513ED8FD12ECB04B322AD5AD /* TokenRestorer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenRestorer.swift; sourceTree = "<group>"; };
@@ -169,6 +173,7 @@
 		1E35E593675A8A7A8BBA469C /* Native */ = {
 			isa = PBXGroup;
 			children = (
+				440FA321E46A89D8CF737BDF /* SafariRequests.swift */,
 				C111ADBC4B23B2B0147EC59D /* SafariWebExtensionHandler.swift */,
 			);
 			path = Native;
@@ -294,6 +299,7 @@
 				88EACE7D56F05264899DC515 /* popup.css */,
 				CB535A3F6C2929FE69744393 /* popup.html */,
 				7816A5274BC9FAD191723CD6 /* popup.js */,
+				3825456916726689007CA3E8 /* strings.js */,
 			);
 			path = Web;
 			sourceTree = "<group>";
@@ -403,6 +409,7 @@
 				1BF012AE227D373646BAA48B /* popup.css in Resources */,
 				D43C95244240E94D0A4043ED /* popup.html in Resources */,
 				23011284CFF9F8A398C600A6 /* popup.js in Resources */,
+				D07C4DB9F103C987C632CBE2 /* strings.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -470,6 +477,7 @@
 				5343DF8CB28BC096A13FD1FF /* OutputSanitizer.swift in Sources */,
 				6F4F166B416B5189B68FEEF8 /* Prompt.swift in Sources */,
 				222EC75A8AC299920FA6D602 /* Provider.swift in Sources */,
+				71C28F03A3522442B742143A /* SafariRequests.swift in Sources */,
 				0577701E085A1223E96BC0EF /* SafariTranslationBridge.swift in Sources */,
 				D13B50A66CC18561ACF5850B /* SafariWebExtensionHandler.swift in Sources */,
 				DDC5379927694B25EB111306 /* SystemTranslationSettings.swift in Sources */,
@@ -524,7 +532,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 23;
+				CURRENT_PROJECT_VERSION = 24;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -539,7 +547,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.9;
+				MARKETING_VERSION = 2.0.10;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -624,7 +632,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 23;
+				CURRENT_PROJECT_VERSION = 24;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -645,7 +653,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.9;
+				MARKETING_VERSION = 2.0.10;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

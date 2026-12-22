@@ -8,16 +8,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             reply(["error": "request"], to: context)
             return
         }
-        Task {
-            let session = URLSessionConfiguration.ephemeral
-            session.timeoutIntervalForRequest = 25
-            session.timeoutIntervalForResource = 30
-            let bridge = SafariTranslationBridge(
-                loadConfiguration: SystemTranslationSettings.load,
-                service: TranslationService(session: URLSession(configuration: session))
-            )
-            reply(await bridge.handle(message), to: context)
-        }
+        Task { reply(await SafariRequests.reply(to: message), to: context) }
     }
 
     private func reply(_ result: [String: Any], to context: NSExtensionContext) {

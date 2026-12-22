@@ -24,5 +24,7 @@ pub use chunker::{ChunkError, TextChunk, TextChunker};
 pub use prompts::{
     PromptBuilder, TranslationStyle, TranslationTone, DEFAULT_SAMPLE, MARKDOWN_CLAUSE,
 };
-pub use sanitizer::{uses_cjk_script, DegenerateReason, OutputSanitizer, TargetLanguage};
+pub use sanitizer::{
+    text_weight, uses_cjk_script, DegenerateReason, OutputSanitizer, TargetLanguage, Verdict,
+};
 pub use tokens::TokenRestorer;

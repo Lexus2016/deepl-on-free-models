@@ -1,20 +1,31 @@
 /* Reversible, viewport-driven translation in Safari's isolated extension world.
    Зворотний переклад області екрана в ізольованому середовищі Safari. */
 (() => {
-  const version = "1.0.10";
+  const version = "1.0.12";
   if (globalThis.__deepLOFMPage?.version === version) return;
   globalThis.__deepLOFMPage?.dispose?.();
   const excluded = "script,style,noscript,textarea,input:not([type=button],[type=submit],[type=reset]),select,option,pre,code,kbd,samp,svg,math,iframe,canvas,video,audio,object,embed,[contenteditable]:not([contenteditable='false']),[translate='no'],[aria-hidden='true'],.notranslate,template";
   let generation = 0, timer = null, observer = null, positionTimer = null, retryTimer = null, countdownTimer = null, target, pageURL, indicator = null, indicatorText = null, indicatorMeter = null;
-  let interfaceLanguage = navigator.language.startsWith("uk") ? "uk" : "en", positionKey = "", dirty = false;
+  const strings = globalThis.__deepLOFMStrings, systemLanguage = navigator.language.slice(0, 2).toLowerCase();
+  let interfaceLanguage = Object.hasOwn(strings, systemLanguage) ? systemLanguage : "en", positionKey = "", dirty = false;
   let indicatorDismissed = false, indicatorRetry = null, indicatorClose = null;
   const scrollers = new Set();
   const scanCheckpoint = Symbol("scan-checkpoint");
   let records = new Map();
+  // Reuse translations of repeated or returning text; bounded, in memory only, for one page session.
+  // Повторно використовуємо переклад однакового тексту; обмежено, лише в пам'яті сторінки.
+  const translations = new Map(), translationLimit = 1000;
+  let translationSource = null, requestLimit = 155000;
+  // Text a site keeps rewriting in one place (a countdown) must not send requests forever.
+  // Текст, який сайт постійно змінює в тому самому місці, не має надсилати запити без кінця.
+  const slots = new WeakMap(), quietPeriod = 30000;
+  let wakeAt = Infinity, wakeTimer = null, waitSeconds = 0;
+  const observed = {subtree: true, childList: true, characterData: true, attributes: true,
+    attributeFilter: ["hidden", "style", "class", "open", "slot", "aria-hidden", "translate", "contenteditable"]};
   let observedRoots = new WeakSet();
   function observeRoot(root) {
     if (!observer || observedRoots.has(root)) return;
-    observer.observe(root, {subtree: true, childList: true, characterData: true, attributes: true});
+    observer.observe(root, observed);
     observedRoots.add(root);
   }
   const initialState = () => ({phase: "idle", active: false, scanning: false, local: false, usingFallback: false, fallbackRequests: 0, fallbackProvider: "", completed: 0, total: 0, skipped: 0, failed: 0, error: null, providerErrors: [], retryAttempt: 0, retryAt: 0, block: {completed: 0, total: 0, failed: 0}});
@@ -28,6 +39,32 @@
     removeEventListener("pagehide", navigationChanged);
     globalThis.navigation?.removeEventListener("navigate", navigationChanged);
   }};
+
+  const say = (key, values = {}) => Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, value),
+    strings[interfaceLanguage][key] || strings.en[key]);
+  function describe(seconds) {
+    const {completed, total, failed} = state.block;
+    let text;
+    if (state.phase === "waiting") text = say("badgeWaiting", {seconds, attempt: state.retryAttempt});
+    else if (state.phase === "error") {
+      const errors = {rateLimited: "badgeRateLimited", setup: "badgeSetup", connection: "badgeConnection", timeout: "badgeTimeout"};
+      text = say(errors[state.error] || "badgeError");
+    } else if (!state.active) text = say("badgeStopped");
+    else if (dirty || state.scanning) text = say("scanning");
+    else if (!total) text = say("badgeEmpty");
+    else text = say(state.phase === "running" ? "badgeRunning" : "badgeArea", {n: completed, total})
+      + (state.phase !== "running" ? say("badgeScroll") : "");
+    if (state.local) text += say("badgeLocal");
+    else if (state.usingFallback) text += " " + say("fallback") + (state.fallbackProvider ? ": " + state.fallbackProvider : "") + ".";
+    if (failed) text += say("badgeFailed", {failed});
+    if (["error", "waiting"].includes(state.phase)) {
+      for (const route of state.providerErrors) {
+        const known = ["rateLimited", "translation", "setup", "connection", "timeout"].includes(route.error);
+        text += ` ${route.provider}: ${say("reason_" + (known ? route.error : "other"))}.`;
+      }
+    }
+    return text;
+  }
 
   function paint() {
     if (state.phase === "idle") { indicator?.remove(); indicator = null; return; }
@@ -43,7 +80,7 @@
       style.textContent = ":host{color-scheme:light dark}.card{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;font:13px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;padding:12px 14px;border-radius:12px;background:#18313f;color:#fff;box-shadow:0 3px 18px #0003;overflow-wrap:anywhere}.actions{display:flex;flex-direction:column;align-items:flex-end;gap:6px}button{pointer-events:auto;min-width:32px;min-height:32px;border:1px solid #ffffff55;border-radius:6px;background:#ffffff12;color:#fff;font:12px -apple-system,BlinkMacSystemFont,sans-serif;cursor:pointer}button:focus-visible{outline:2px solid #56c4ef;outline-offset:2px}.close{font-size:20px}button[hidden],progress[hidden]{display:none!important}@media(pointer:coarse){button{min-width:44px;min-height:44px}}progress{display:block;width:100%;height:5px;margin-top:8px;accent-color:#56c4ef}";
       const card = document.createElement("div");
       card.className = "card";
-      indicatorText = document.createElement("span"); indicatorMeter = document.createElement("progress");
+      indicatorText = document.createElement("span"); indicatorText.setAttribute("aria-hidden", "true"); indicatorMeter = document.createElement("progress");
       const content = document.createElement("div"), actions = document.createElement("div");
       actions.className = "actions";
       indicatorRetry = document.createElement("button"); indicatorClose = document.createElement("button");
@@ -60,7 +97,7 @@
       card.append(content, actions); shadow.append(style, card);
       document.documentElement.append(indicator);
     }
-    const uk = interfaceLanguage === "uk", {completed, total, failed} = state.block;
+    const {completed, total, failed} = state.block;
     // Hide completed areas without stopping observation or losing unfinished work.
     // Ховаємо завершені області, не зупиняючи спостереження й не втрачаючи незавершений текст.
     const settled = state.active && !dirty && !state.scanning && ["done", "empty"].includes(state.phase) && !failed && completed >= total;
@@ -68,37 +105,17 @@
     if (indicator.style.getPropertyValue("display") !== display) indicator.style.setProperty("display", display, "important");
     const retryHidden = ["running", "waiting"].includes(state.phase) || !(state.phase === "error" || failed > 0);
     if (indicatorRetry.hidden !== retryHidden) indicatorRetry.hidden = retryHidden;
-    const retryLabel = uk ? "Повторити" : "Retry", closeLabel = uk ? "Приховати плашку перекладу" : "Hide translation progress";
+    const retryLabel = say("badgeRetry"), closeLabel = say("badgeClose");
     if (indicatorRetry.textContent !== retryLabel) indicatorRetry.textContent = retryLabel;
     if (indicatorClose.getAttribute("aria-label") !== closeLabel) {
       indicatorClose.setAttribute("aria-label", closeLabel); indicatorClose.title = closeLabel;
     }
-    let text;
-    if (state.phase === "waiting") {
-      const seconds = Math.max(0, Math.ceil((state.retryAt - Date.now()) / 1000));
-      text = uk ? `Ліміт запитів. Продовжу через ${seconds} с. Спроба ${state.retryAttempt} із 3.`
-        : `Request limit reached. Continuing in ${seconds}s. Attempt ${state.retryAttempt} of 3.`;
-    } else if (state.phase === "error") {
-      const errors = uk
-        ? {rateLimited: "Досягнуто ліміту сервісу. Зачекайте й запустіть переклад знову.", setup: "Перевірте налаштування сервісу в DeepL-oFM.", connection: "Немає з’єднання із сервісом перекладу."}
-        : {rateLimited: "Provider limit reached. Wait and start again.", setup: "Check provider settings in DeepL-oFM.", connection: "Cannot connect to the translation provider."};
-      text = errors[state.error] || (uk ? "Переклад зупинено через помилку. Натисніть «Повторити»." : "Translation stopped after an error. Press Retry.");
-    } else if (!state.active) text = uk ? "Переклад зупинено" : "Translation stopped";
-    else if (dirty || state.scanning) text = uk ? "Перевіряю текст у цій області…" : "Checking text in this area…";
-    else if (!total) text = uk ? "Тут немає тексту для перекладу" : "No text to translate in this area";
-    else text = (state.phase === "running" ? (uk ? "Перекладаю цю область: " : "Translating this area: ") : (uk ? "Ця область: " : "This area: "))
-      + completed + (uk ? " із " : " of ") + total
-      + (state.phase !== "running" && state.active ? (uk ? ". Прокручуйте далі." : ". Scroll to continue.") : "");
-    if (state.local) text += uk ? " Переклад Apple на пристрої." : " Apple translation on device.";
-    else if (state.usingFallback) text += (uk ? " Резервний сервіс" : " Backup provider") + (state.fallbackProvider ? ": " + state.fallbackProvider : "") + ".";
-    if (failed) text += uk ? ` Не вдалося: ${failed}.` : ` Failed: ${failed}.`;
-    if (["error", "waiting"].includes(state.phase)) {
-      const reasons = uk ? {rateLimited: "ліміт запитів", translation: "не вдалося перевірити переклад", setup: "перевірте налаштування", connection: "немає з’єднання"}
-        : {rateLimited: "request limit", translation: "translation could not be validated", setup: "check settings", connection: "connection unavailable"};
-      for (const route of state.providerErrors) text += ` ${route.provider}: ${reasons[route.error] || (uk ? "помилка сервісу" : "provider error")}.`;
-    }
+    const text = describe(Math.max(0, Math.ceil((state.retryAt - Date.now()) / 1000)));
+    // Announce a wait once; a label ticking every second would be read aloud every second.
+    // Оголошуємо паузу один раз; щосекундна зміна напису зачитувалася б щосекунди.
+    const label = state.phase === "waiting" ? describe(waitSeconds) : text;
     if (indicatorText.textContent !== text) indicatorText.textContent = text;
-    if (indicator.getAttribute("aria-label") !== text) indicator.setAttribute("aria-label", text);
+    if (indicator.getAttribute("aria-label") !== label) indicator.setAttribute("aria-label", label);
     indicatorMeter.max = Math.max(1, total); indicatorMeter.value = completed;
     indicatorMeter.hidden = !total || !state.active;
   }
@@ -163,11 +180,13 @@
 
   function disconnect() {
     clearTimeout(timer); timer = null;
+    clearTimeout(wakeTimer); wakeTimer = null;
     clearTimeout(retryTimer); retryTimer = null;
     clearInterval(countdownTimer); countdownTimer = null;
     observer?.disconnect(); observer = null; observedRoots = new WeakSet();
     clearInterval(positionTimer); positionTimer = null; scrollers.clear();
     document.removeEventListener("scroll", schedule, true);
+    document.removeEventListener("visibilitychange", visibilityChanged);
     removeEventListener("scroll", schedule, true);
     removeEventListener("resize", schedule);
     removeEventListener("load", schedule, true);
@@ -179,7 +198,19 @@
     disconnect();
     state.active = false; state.scanning = false; state.phase = phase; state.error = error; state.retryAt = 0; dirty = false; paint();
   }
-  function navigationChanged() { if (state.active) stop(); }
+  // A section link or a rewritten identical address keeps the page; "#/path" is a real route in some apps.
+  // Перехід до розділу чи та сама адреса не змінюють сторінку; "#/шлях" у деяких застосунках є переходом.
+  function routeOf(address) {
+    const url = new URL(address, location.href);
+    if (!/^#[!/]/.test(url.hash)) url.hash = "";
+    return url.href;
+  }
+  function navigationChanged(event) {
+    if (!state.active) return;
+    const next = event.type === "navigate" && event.destination?.url || location.href;
+    if (event.type === "navigate" && (typeof event.downloadRequest === "string" || !/^https?:/.test(next))) return;
+    if (event.type === "pagehide" || routeOf(next) !== pageURL) stop();
+  }
   addEventListener("popstate", navigationChanged);
   addEventListener("hashchange", navigationChanged);
   addEventListener("pagehide", navigationChanged);
@@ -211,6 +242,52 @@
   const readValue = node => node.nodeType === Node.ELEMENT_NODE ? node.value : node.nodeValue;
   const writeValue = (record, value) => { if (record.node.nodeType === Node.ELEMENT_NODE) record.node.value = value; else record.node.nodeValue = value; };
   const unchanged = record => record.node.isConnected && record.node.parentNode === record.parent && readValue(record.node) === record.current;
+  function slotFor(node) {
+    const parent = node.parentNode; let index = 0;
+    for (let sibling = node.previousSibling; sibling; sibling = sibling.previousSibling) index += 1;
+    if (!slots.has(parent)) slots.set(parent, new Map());
+    const known = slots.get(parent), now = Date.now();
+    const slot = known.get(index) || {requests: 0, writes: 0, usedAt: 0, changedAt: 0};
+    if (now - slot.changedAt >= quietPeriod) slot.requests = slot.writes = 0;
+    slot.changedAt = now; known.set(index, slot);
+    return slot;
+  }
+  function heldUntil(record, cached) {
+    const {requests, writes, usedAt, changedAt} = record.slot;
+    const repeats = cached ? writes - 12 : requests - 5;
+    if (record.counted || repeats < 0) return 0;
+    const next = !cached && requests >= 12 ? Infinity : usedAt + 1000 * Math.min(30, 2 ** (repeats + 1));
+    return Math.min(next, changedAt + quietPeriod);
+  }
+  function countUse(record, cached) {
+    if (record.counted) return;
+    record.counted = true;
+    const slot = record.slot, now = Date.now();
+    if (now - slot.changedAt >= quietPeriod) slot.requests = slot.writes = 0;
+    slot[cached ? "writes" : "requests"] += 1; slot.usedAt = now;
+  }
+  // A line break in the page's source is only a space on screen. Sent as it is,
+  // it would look like the end of a sentence. Preformatted text keeps its lines.
+  // Перенос рядка в коді сторінки на екрані є лише пробілом, а не кінцем речення.
+  function shownText({record, piece}) {
+    const {node} = record, element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement || node.getRootNode()?.host;
+    if (!piece.original.includes("\n") || !element || /^(?:pre|break-spaces|preserve)/.test(getComputedStyle(element).whiteSpace)) return piece.original;
+    return piece.original.replace(/[ \t\r\f]*\n[ \t\r\n\f]*/g, " ");
+  }
+  const cacheKey = group => JSON.stringify([target, ...group.items.map(item => item.piece.original)]);
+  function remember(key, runs) {
+    translations.delete(key); translations.set(key, runs);
+    if (translations.size > translationLimit) translations.delete(translations.keys().next().value);
+  }
+  // A lost native reply must not leave the page "translating" forever.
+  // Втрачена відповідь застосунку не має лишати сторінку в стані перекладу назавжди.
+  function request(payload) {
+    let limit;
+    return Promise.race([
+      browser.runtime.sendMessage({type: "native", payload}),
+      new Promise(resolve => { limit = setTimeout(() => resolve({error: "timeout"}), requestLimit); })
+    ]).finally(() => clearTimeout(limit));
+  }
   const parentOf = element => element.assignedSlot || element.parentElement || element.getRootNode()?.host;
   function blockOf(node) {
     let element = node.assignedSlot || node.parentElement || node.getRootNode()?.host;
@@ -224,6 +301,9 @@
       yield scanCheckpoint;
       if (node.nodeType === Node.TEXT_NODE) yield node;
       else if (node.nodeType === Node.ELEMENT_NODE) {
+        // A named submit button sends its label to the server; translating it would change the form data.
+        // Кнопка з іменем надсилає свій напис на сервер; переклад змінив би дані форми.
+        if (node.matches("input[type=submit][name]:not([name=''])")) { yield null; continue; }
         if (node.matches("input[type=button],input[type=submit],input[type=reset]")) { yield null; yield node; yield null; continue; }
         if (node.matches(excluded) || ["BR", "IMG", "HR", "WBR"].includes(node.tagName)) { yield null; continue; }
         if (node.shadowRoot) {
@@ -255,14 +335,23 @@
       sliceStarted = performance.now();
       return run === generation && state.active;
     };
-    state.block = {completed: 0, total: 0, failed: 0};
+    state.block = {completed: 0, total: 0, failed: 0}; wakeAt = Infinity;
     for (const [node, record] of records) {
       if (performance.now() - sliceStarted >= 8 && !await yieldControl()) return null;
-      if (!unchanged(record)) { records.delete(node); state.skipped += 1; }
+      if (unchanged(record)) continue;
+      // A detached node may return: give it back its own text before forgetting it.
+      // Від'єднаний вузол може повернутися: віддаємо йому власний текст, перш ніж забути.
+      if (!restoreRecord(record)) state.skipped += 1;
+      records.delete(node);
     }
     function flush() {
       if (!group) return;
       if (group.items.some(item => inArea(item)) && /\p{L}/u.test(group.items.map(item => item.piece.original).join(""))) {
+        if (group.kind === "pending" && !group.items.some(item => item.piece.attempted)) {
+          const cached = translations.has(cacheKey(group));
+          const held = Math.max(...group.items.map(item => heldUntil(item.record, cached)));
+          if (held > Date.now()) { wakeAt = Math.min(wakeAt, held); group = null; return; }
+        }
         state.block.total += 1;
         if (group.items.every(item => item.piece.translated !== null)) state.block.completed += 1;
         else if (group.items.some(item => item.piece.failed)) state.block.failed += 1;
@@ -283,12 +372,10 @@
       const original = readValue(node);
       if (!original) continue;
       let record = records.get(node);
-      if (!record) {
-        // Reject offscreen geometry before walking styles up every ancestor.
-        // Відсіюємо позаекранний текст до перевірки стилів усіх його предків.
-        const bounds = node.nodeType === Node.ELEMENT_NODE ? [...node.getClientRects()] : rects(node);
-        if (!bounds.some(rect => intersects(rect, viewport()))) { flush(); continue; }
-      }
+      // Reject offscreen geometry before walking styles up every ancestor.
+      // Відсіюємо позаекранний текст до перевірки стилів усіх його предків.
+      const bounds = node.nodeType === Node.ELEMENT_NODE ? [...node.getClientRects()] : rects(node);
+      if (!bounds.some(rect => intersects(rect, viewport()))) { flush(); continue; }
       // Excluded/hidden content breaks context; it is never sent as extra context.
       // Вилучений або прихований текст розриває контекст і не надсилається.
       if (!readable(node, viewport())) { flush(); continue; }
@@ -299,7 +386,7 @@
       if (!record) {
         // Do not retain the entire offscreen page in the restoration map.
         // Не зберігаємо всю позаекранну сторінку в карті відновлення.
-        record = {node, parent: node.parentNode, original, current: original, parts: splitText(original).map(part)};
+        record = {node, parent: node.parentNode, original, current: original, parts: splitText(original).map(part), slot: slotFor(node), counted: false};
         records.set(node, record);
       }
       for (const piece of record.parts) {
@@ -317,21 +404,27 @@
       group.items.some(item => inArea(item));
   }
 
+  // Returns whether the node still held our text; later website edits are never overwritten.
+  // Повертає, чи вузол досі містив наш текст; пізніші зміни сайту не перезаписуємо.
+  function restoreRecord(record) {
+    if (readValue(record.node) !== record.current) return false;
+    if (record.current !== record.original) writeValue(record, record.original);
+    return true;
+  }
   function restore() {
     stop("idle");
-    for (const record of records.values()) {
-      if (unchanged(record)) writeValue(record, record.original);
-    }
+    for (const record of records.values()) restoreRecord(record);
     records = new Map(); state = initialState(); paint();
   }
   function schedule(event) {
     if (!state.active) return;
     if (["scroll", "resize"].includes(event?.type)) indicatorDismissed = false;
     dirty = true; paint();
-    if (state.phase === "waiting") return;
+    if (state.phase === "waiting" || document.hidden) return;
     if (timer !== null) return;
     timer = setTimeout(() => { timer = null; void pump(); }, 100);
   }
+  function visibilityChanged() { if (!document.hidden && dirty) schedule(); }
   function pauseForLimit(response) {
     const supplied = response.retryAfter;
     const delay = typeof supplied === "number" && Number.isFinite(supplied) && supplied >= 0
@@ -340,19 +433,25 @@
     // Обмежуємо очікування й повтори; денний ліміт потребує уваги користувача.
     if (state.retryAttempt >= 3 || delay > 90) return false;
     clearTimeout(timer); timer = null;
-    state.retryAttempt += 1; state.retryAt = Date.now() + delay * 1000;
+    state.retryAttempt += 1; state.retryAt = Date.now() + delay * 1000; waitSeconds = Math.ceil(delay);
     state.phase = "waiting"; paint();
     countdownTimer = setInterval(paint, 250);
     retryTimer = setTimeout(() => {
       retryTimer = null; clearInterval(countdownTimer); countdownTimer = null;
-      if (!state.active || location.href !== pageURL) { stop(); return; }
+      if (!state.active || routeOf(location.href) !== pageURL) { stop(); return; }
       state.phase = "done"; state.retryAt = 0; void pump();
     }, delay * 1000);
     return true;
   }
   async function pump() {
     if (!state.active || ["running", "waiting"].includes(state.phase)) return;
-    if (location.href !== pageURL) { stop(); return; }
+    if (routeOf(location.href) !== pageURL) { stop(); return; }
+    if (document.hidden) {
+      // Nothing is sent from a background tab; becoming visible resumes the work.
+      // З фонової вкладки нічого не надсилаємо; робота продовжиться, коли її відкриють.
+      dirty = true; if (state.phase === "idle") state.phase = "empty";
+      paint(); return;
+    }
     const run = generation;
     state.phase = "running"; state.scanning = true; dirty = false; paint();
     try {
@@ -360,7 +459,7 @@
       if (!queue || run !== generation || !state.active) return;
       state.scanning = false;
       paint();
-      let workStarted = performance.now();
+      let workStarted = performance.now(), sent = false;
       for (const group of queue) {
         // Cached/local responses can resolve in one microtask chain; yield before more layout work.
         // Кешовані й локальні відповіді можуть надійти без паузи; повертаємо керування перед наступною роботою.
@@ -368,19 +467,25 @@
           await new Promise(resolve => setTimeout(resolve, 0));
           workStarted = performance.now();
         }
-        if (dirty) break;
+        // Constantly changing pages keep "dirty" set: send at least one unit before every new scan.
+        // На сторінках із постійними змінами надсилаємо хоча б один фрагмент перед новою перевіркою.
+        if (dirty && sent || document.hidden) break;
         if (run !== generation) return;
-        if (location.href !== pageURL) { stop(); return; }
+        if (routeOf(location.href) !== pageURL) { stop(); return; }
         if (group.items.every(item => item.piece.attempted) || !eligible(group)) continue;
         for (const {piece} of group.items) piece.attempted = true;
         state.total += 1;
-        const source = group.items.map(item => item.piece.original).join("");
+        const runs = group.items.map(shownText), source = runs.join("");
+        const key = cacheKey(group), cached = translations.get(key);
+        for (const {record} of group.items) countUse(record, cached !== undefined);
         let response;
-        try {
-          response = await browser.runtime.sendMessage({type: "native", payload: {operation: "translate", text: source, ...(group.items.length > 1 ? {runs: group.items.map(item => item.piece.original)} : {}), target, useFallback: state.usingFallback, fallbackRequests: state.fallbackRequests}});
+        if (cached) response = {text: cached.join(""), runs: cached, preserved: true};
+        else try {
+          sent = true;
+          response = await request({operation: "translate", text: source, ...(runs.length > 1 ? {runs} : {}), target, useFallback: state.usingFallback, fallbackRequests: state.fallbackRequests});
         } catch { response = {error: "native"}; }
         if (run !== generation) return;
-        if (location.href !== pageURL) { stop(); return; }
+        if (routeOf(location.href) !== pageURL) { stop(); return; }
         if (Number.isInteger(response?.fallbackRequests)) state.fallbackRequests = Math.max(0, Math.min(20, response.fallbackRequests));
         if (response?.preserved !== true) {
           state.local = response?.local === true;
@@ -404,6 +509,7 @@
           continue;
         }
         state.providerErrors = [];
+        remember(key, translatedRuns);
         if (response?.preserved !== true) state.retryAttempt = 0;
         if (eligible(group)) {
           for (let index = 0; index < group.items.length; index++) {
@@ -426,27 +532,31 @@
         // Зміна розміру перекладу може відкрити новий текст без прокручування.
         paint();
         if (queue.length || dirty) schedule();
+        clearTimeout(wakeTimer);
+        if (wakeAt !== Infinity) wakeTimer = setTimeout(schedule, Math.max(0, wakeAt - Date.now()));
       }
     } catch { if (run === generation) stop("error", "native"); }
   }
   function start(language, uiLanguage) {
-    const resume = (state.phase === "error" || (state.failed > 0 && ["done", "stopped"].includes(state.phase))) && target === language && pageURL === location.href;
-    if (resume) {
-      disconnect(); state.total = Math.max(state.completed, state.total - state.failed);
+    const route = routeOf(location.href);
+    if (state.phase !== "idle" && target === language && pageURL === route) {
+      // Continue the same page and language: finished fragments are neither lost nor sent again.
+      // Продовжуємо ту саму сторінку й мову: готові фрагменти не втрачаються й не надсилаються знову.
+      generation += 1; disconnect(); state.total = state.completed; state.scanning = false;
       state.failed = 0; state.error = null; state.providerErrors = []; state.retryAttempt = 0; state.phase = "done";
       for (const record of records.values()) for (const piece of record.parts) {
-        if (piece.failed) { piece.failed = false; piece.attempted = false; }
+        if (piece.translated === null) { piece.failed = false; piece.attempted = false; }
       }
     } else restore();
-    target = language; pageURL = location.href; state.active = true; indicatorDismissed = false;
-    if (["uk", "en"].includes(uiLanguage)) interfaceLanguage = uiLanguage;
+    target = language; pageURL = route; state.active = true; indicatorDismissed = false;
+    if (Object.hasOwn(strings, uiLanguage)) interfaceLanguage = uiLanguage;
     observer = new MutationObserver(changes => {
       if (changes.some(change => !indicator?.contains(change.target) &&
           !(change.type === "childList" && [...change.addedNodes, ...change.removedNodes].every(node => node === indicator)) &&
           (change.type !== "characterData" || records.get(change.target)?.current !== change.target.nodeValue))) schedule();
     });
-    observer.observe(document.documentElement, {subtree: true, childList: true, characterData: true, attributes: true,
-      attributeFilter: ["hidden", "style", "class", "open", "aria-hidden", "translate", "contenteditable"]});
+    observer.observe(document.documentElement, observed);
+    document.addEventListener("visibilitychange", visibilityChanged);
     document.addEventListener("scroll", schedule, {capture: true, passive: true});
     addEventListener("scroll", schedule, {capture: true, passive: true});
     addEventListener("resize", schedule, {passive: true});
@@ -465,7 +575,13 @@
   }
   function onMessage(message) {
     if (message?.type !== "page-v2") return;
-    if (message.operation === "start" && typeof message.target === "string") start(message.target, message.language);
+    if (message.operation === "start" && typeof message.target === "string") {
+      // Changed provider settings make earlier translations stale.
+      // Після зміни налаштувань сервісу попередні переклади вже не підходять.
+      if (typeof message.source === "string" && message.source !== translationSource) { translations.clear(); translationSource = message.source; }
+      if (Number.isFinite(message.timeout) && message.timeout > 0) requestLimit = message.timeout * 1000;
+      start(message.target, message.language);
+    }
     if (message.operation === "restore") restore();
     if (message.operation === "stop" && state.active) stop();
     return Promise.resolve(status());

@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 
 use ofm_config::AppSettings;
 use ofm_platform::startup::StartupStatus;
-use ofm_store::HistoryEntry;
 
 /// Backend connection state shown in the status bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,7 +100,7 @@ pub struct FileJob {
     pub total: usize,
     /// 0–100, derived from `completed`/`total`.
     pub percent: u32,
-    /// Staged output file (valid when `state == "done"`).
+    /// Staged output file, set whenever something can be saved.
     ///
     /// This is the immutable working copy inside the staging folder and stays
     /// the source of every "Save as", so a second save never copies the first
@@ -115,6 +114,9 @@ pub struct FileJob {
     pub message: Option<String>,
     /// Paragraphs left in the source language.
     pub warnings: usize,
+    /// The job was stopped or failed; `output` holds the paragraphs finished
+    /// before that, followed by the rest in the source language.
+    pub incomplete: bool,
     /// The fallback provider produced this document.
     pub fallback: bool,
     /// Human label of the fallback provider and model.
@@ -137,6 +139,12 @@ impl FileJob {
             state: FileJobState::Reading.value().to_string(),
             ..Self::default()
         }
+    }
+
+    /// Whether quitting now would lose a running job or an unsaved result.
+    pub fn would_be_lost(&self) -> bool {
+        matches!(self.state.as_str(), "reading" | "translating" | "writing")
+            || (self.output.is_some() && self.saved_path.is_none())
     }
 
     /// Recompute `percent` from the counters.
@@ -215,6 +223,9 @@ pub struct AppState {
     pub fallback_models_loading: bool,
     /// Localised fallback model-list error.
     pub fallback_models_error: Option<String>,
+    /// `translated_text` is only the part finished before the job was stopped or
+    /// failed.
+    pub incomplete: bool,
     /// The last translation came from the fallback provider.
     pub using_fallback: bool,
     /// Tokens per second of the last translation.
@@ -236,10 +247,10 @@ pub struct AppState {
     pub file_job: Option<FileJob>,
     /// Write tab state.
     pub write: WriteState,
-    /// History entries, newest first.
-    pub history: Vec<HistoryEntry>,
     /// The history file could not be read or written.
     pub history_error: bool,
+    /// What happened to a settings file that could not be read, localised.
+    pub settings_notice: Option<String>,
     /// Current settings.
     pub settings: AppSettings,
     /// Application version.
@@ -271,6 +282,7 @@ impl Default for AppState {
             fallback_models: Vec::new(),
             fallback_models_loading: false,
             fallback_models_error: None,
+            incomplete: false,
             using_fallback: false,
             tokens_per_second: None,
             last_duration_ms: None,
@@ -281,8 +293,8 @@ impl Default for AppState {
             login_item_error: None,
             file_job: None,
             write: WriteState::default(),
-            history: Vec::new(),
             history_error: false,
+            settings_notice: None,
             settings: AppSettings::default(),
             version: env!("CARGO_PKG_VERSION").to_string(),
         }
@@ -299,6 +311,9 @@ impl Default for AppState {
 pub enum AppEvent {
     /// The whole state changed; refetch it.
     StateChanged,
+    /// The user wants to quit while a document is running or not saved. The UI
+    /// asks and then calls `quit_app`.
+    QuitRequested,
     /// Translation progress.
     Progress {
         /// Units finished.
@@ -588,7 +603,7 @@ mod tests {
             "backendStatus",
             "fileJob",
             "write",
-            "history",
+            "incomplete",
             "settings",
         ] {
             assert!(json.get(key).is_some(), "missing {key} in {json}");

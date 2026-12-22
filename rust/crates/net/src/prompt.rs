@@ -8,10 +8,10 @@
 
 use ofm_config::{BackendConfig, PromptFamily};
 use ofm_i18n::Language;
-use ofm_text::{PromptBuilder, TextChunker, TranslationStyle, TranslationTone};
+use ofm_text::{PromptBuilder, TextChunker, TokenRestorer, TranslationStyle, TranslationTone};
 
 use crate::pipeline::{
-    contains_markdown, is_letter, markdown_table_lines, split_mixed_line, translation_chunks,
+    contains_markdown, markdown_table_lines, split_mixed_line, translation_chunks,
     with_source_language,
 };
 use crate::wire::MAX_OUTPUT_TOKENS;
@@ -167,7 +167,7 @@ pub(crate) fn whole_text_prompt(
     let mut has_code = false;
     for (line, code) in TextChunker::lines_with_code(body) {
         has_code |= code;
-        has_prose |= !code && line.chars().any(is_letter);
+        has_prose |= !code && !TokenRestorer::contains_only_protected_text(line);
     }
     if !has_prose {
         return None;
@@ -251,7 +251,7 @@ pub fn first_prompt_for_text(
         let line = format!("{}{}", chunk.prefix, body);
         let is_table = table_chunks.binary_search(&index).is_ok();
         if chunk.is_code
-            || !body.chars().any(is_letter)
+            || TokenRestorer::contains_only_protected_text(body)
             || (is_table && line.chars().count() > TextChunker::LINE_LIMIT)
         {
             continue;
