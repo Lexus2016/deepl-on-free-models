@@ -29,8 +29,9 @@ const KNOWN_LEAKS: [&str; 9] = [
     "hy_User",
 ];
 
-const RE_HY_TOKEN: &str = r"[<｜|]hy_[A-Za-z0-9_▁]*[>|]?";
-const RE_HY_TAIL: &str = r"[<｜|]\s*hy[-_/]?[A-Za-z]*[^>]*";
+/// A plain "|" starts a table cell ("| hydrogen |"), not a token.
+const RE_HY_TOKEN: &str = r"(?:<[|｜]?|｜)hy_[A-Za-z0-9_▁]*[>|]?";
+const RE_HY_TAIL: &str = r"(?:<[|｜]?|｜)\s*hy(?:[-_/▁]|end|user|assistant|place)[^>\n]*";
 const RE_OPEN_ANGLE: &str = r"<｜[^>]*$";
 const RE_OPEN_CLOSE: &str = r"</｜[^>]*$";
 /// Python's `$` also matches just before a final newline; `(?:$|\n\z)` keeps
@@ -55,9 +56,10 @@ const PREAMBLE_COLON: &str = concat!(
 const PREAMBLE_FILLER: &str =
     r"(?i)^(?:Sure|Certainly|Of\s+course|Звісно|Звичайно|Конечно|Ось)[!.]\s+";
 /// A source that begins with "of course" or "here" in an interface language,
-/// Chinese or Japanese.
+/// Chinese or Japanese, also after an opening mark or quote.
 const SOURCE_OPENER: &str = concat!(
-    r"^(?:of course|sure|certainly|absolutely|definitely|naturally|here|there",
+    r#"^[¡¿"“«]*"#,
+    r"(?:of course|sure|certainly|absolutely|definitely|naturally|obviously|here|there",
     r"|звісно|звичайно|авжеж|ось|от|конечно|разумеется|естественно|вот",
     r"|natürlich|klar|selbstverständlich|sicher|hier",
     r"|bien sûr|certainement|évidemment|voici|voilà",
@@ -1460,6 +1462,51 @@ mod tests {
             OutputSanitizer::assess("Good morning.", "おはようございます。", "ja"),
             Verdict::Accept
         );
+    }
+
+    /// `StabilityTests.testTableCellsAreNotTakenForModelTokens`.
+    #[test]
+    fn table_cells_are_not_taken_for_model_tokens() {
+        for text in [
+            "| hydrogen | 1 |",
+            "| hybrid | <b>yes</b> |",
+            "x < hyper and y > z",
+            "a | hy | b",
+        ] {
+            assert_eq!(OutputSanitizer::clean(text), text);
+        }
+        for token in [
+            "<｜hy_end▁of▁sentence｜>",
+            "<|hy_end",
+            "｜hy_place",
+            "<｜hy-User",
+        ] {
+            assert_eq!(
+                OutputSanitizer::clean(&format!("Hello{token}")),
+                "Hello",
+                "{token}"
+            );
+        }
+    }
+
+    /// Without the rule these answers lose their first word.
+    #[test]
+    fn an_opener_after_a_mark_or_a_quote_belongs_to_the_source() {
+        for source in [
+            "Obviously, I will come tomorrow.",
+            "¡Claro, vendré mañana!",
+            "¿Seguro, vienes mañana?",
+            "\"Of course, I will come.\"",
+            "“Of course, I will come.”",
+            "«Конечно, я приду.»",
+        ] {
+            let answer = "Звісно! Я прийду, обіцяю.";
+            assert_eq!(
+                OutputSanitizer::strip_preamble(answer, source),
+                answer,
+                "{source}"
+            );
+        }
     }
 
     #[test]
