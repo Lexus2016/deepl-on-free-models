@@ -1,11 +1,11 @@
 {
-  "version": "2.0.7",
+  "version": "2.0.10",
   "public_key_sha256": "161461d5b228358d02ef1574195e5f84289499edf097f6cfb501fe7839187f29",
-  "installer_sha256": "15b2d8eb292e2da5c6875684dc68c208a735d6c284e7d0cdb3c0eba0ee477b43",
+  "installer_sha256": "3aa12a775f82099e9a76ac1a898e68eb62cdbff2dc35d111e4a40801b9731da6",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdW9PcENNTndGTzNHR0NoenRBZTczTnBWQ3pIejk3Zktid3VMVUFBdXU4SEdqYXhGSXRHWW44Q2g5cnNpaW85ZGNBSDJLVUZ4Y3E3T1ZzRm5lUERhcGpha0VnMkExV2drPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODg4NjQwCWZpbGU6RGVlcEwtb0ZNXzIuMC43X3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyLjAuNwpYQ0tRQ09MaXhvQXYxYnJ4ZFJ4ODh6MGFlQmIzempVNzFEUGtLR01sTnRtOWhkMW5QbnM2Y1M1UFd5Z2NnbHFDdStkYkRnRnljRXBpUy9zV3M3MmtEUT09Cg==",
-      "url": "https://github.com/Lexus2016/deepl-on-free-models/releases/download/windows-v2.0.7/DeepL-oFM_2.0.7_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdW9PcENNTndGTzVRZ1d0bnlPcEYzcVlKRTFnRmJVWGkvM2dqV210My9kc3Z1OEhjdnhha1dGbVgyajdYR0kxSTJad08yMUMyaHV2bzF1MkpGTnhodFdhZ2FOUldWbUFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3OTM4MTg2CWZpbGU6RGVlcEwtb0ZNXzIuMC4xMF94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjEwCmRxN2JuMGV3NTZ0ZngyZUN3TlZYMTJNelFhNE4xaE1MS0JuNFZocnljeUZrUk02dThYL1d3YmdieURTTDZRWi9rc0RnaXBGcUo1MUdCSnFHNTJEc0NBPT0K",
+      "url": "https://github.com/Lexus2016/deepl-on-free-models/releases/download/windows-v2.0.10/DeepL-oFM_2.0.10_x64-setup.exe"
     }
   }
 }
