@@ -1,7 +1,7 @@
 /* Reversible, viewport-driven translation in Safari's isolated extension world.
    Зворотний переклад області екрана в ізольованому середовищі Safari. */
 (() => {
-  const version = "1.0.11";
+  const version = "1.0.12";
   if (globalThis.__deepLOFMPage?.version === version) return;
   globalThis.__deepLOFMPage?.dispose?.();
   const excluded = "script,style,noscript,textarea,input:not([type=button],[type=submit],[type=reset]),select,option,pre,code,kbd,samp,svg,math,iframe,canvas,video,audio,object,embed,[contenteditable]:not([contenteditable='false']),[translate='no'],[aria-hidden='true'],.notranslate,template";
@@ -266,6 +266,14 @@
     if (now - slot.changedAt >= quietPeriod) slot.requests = slot.writes = 0;
     slot[cached ? "writes" : "requests"] += 1; slot.usedAt = now;
   }
+  // A line break in the page's source is only a space on screen. Sent as it is,
+  // it would look like the end of a sentence. Preformatted text keeps its lines.
+  // Перенос рядка в коді сторінки на екрані є лише пробілом, а не кінцем речення.
+  function shownText({record, piece}) {
+    const {node} = record, element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement || node.getRootNode()?.host;
+    if (!piece.original.includes("\n") || !element || /^(?:pre|break-spaces|preserve)/.test(getComputedStyle(element).whiteSpace)) return piece.original;
+    return piece.original.replace(/[ \t\r\f]*\n[ \t\r\n\f]*/g, " ");
+  }
   const cacheKey = group => JSON.stringify([target, ...group.items.map(item => item.piece.original)]);
   function remember(key, runs) {
     translations.delete(key); translations.set(key, runs);
@@ -467,14 +475,14 @@
         if (group.items.every(item => item.piece.attempted) || !eligible(group)) continue;
         for (const {piece} of group.items) piece.attempted = true;
         state.total += 1;
-        const source = group.items.map(item => item.piece.original).join("");
+        const runs = group.items.map(shownText), source = runs.join("");
         const key = cacheKey(group), cached = translations.get(key);
         for (const {record} of group.items) countUse(record, cached !== undefined);
         let response;
         if (cached) response = {text: cached.join(""), runs: cached, preserved: true};
         else try {
           sent = true;
-          response = await request({operation: "translate", text: source, ...(group.items.length > 1 ? {runs: group.items.map(item => item.piece.original)} : {}), target, useFallback: state.usingFallback, fallbackRequests: state.fallbackRequests});
+          response = await request({operation: "translate", text: source, ...(runs.length > 1 ? {runs} : {}), target, useFallback: state.usingFallback, fallbackRequests: state.fallbackRequests});
         } catch { response = {error: "native"}; }
         if (run !== generation) return;
         if (routeOf(location.href) !== pageURL) { stop(); return; }

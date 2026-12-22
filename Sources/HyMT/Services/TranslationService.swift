@@ -680,7 +680,7 @@ final class TranslationService: @unchecked Sendable {
         try Task.checkCancellation()
         guard config.preferLocalTranslation == true, style == .auto, tone == .standard,
               (!respectMarkdown || !MarkdownDetector.contains(text)) else { return nil }
-        guard respectMarkdown, text.contains(where: \.isNewline) else {
+        guard text.contains(where: \.isNewline) else {
             return try await askApple(text, target: target, source: sourceLanguage, hint: languageHint)
         }
 
@@ -702,9 +702,9 @@ final class TranslationService: @unchecked Sendable {
             if output?.count != lines.count {
                 var single: [String] = []
                 for line in lines {
-                    guard let translated = try await localLine(line, target: target, source: sourceLanguage, hint: hint) else {
-                        return nil
-                    }
+                    guard let translated = try await localLine(
+                        line, target: target, source: sourceLanguage, hint: hint, respectMarkdown: respectMarkdown
+                    ) else { return nil }
                     single.append(translated)
                 }
                 output = single
@@ -717,11 +717,13 @@ final class TranslationService: @unchecked Sendable {
 
     /// Addresses and numbers stay, and a list marker is not part of the text.
     /// Адреси й числа лишаються, а позначка списку не є частиною тексту.
-    private func localLine(_ text: String, target: Language, source: Language?, hint: String?) async throws -> String? {
+    private func localLine(
+        _ text: String, target: Language, source: Language?, hint: String?, respectMarkdown: Bool
+    ) async throws -> String? {
         if TokenRestorer.containsOnlyProtectedText(text) { return text }
         let segment = parseSegment(text) ?? Segment(prefix: "", body: text)
         if TokenRestorer.containsOnlyProtectedText(segment.body) { return text }
-        guard !MarkdownDetector.contains(segment.body) else { return nil }
+        guard !respectMarkdown || !MarkdownDetector.contains(segment.body) else { return nil }
         return try await askApple(segment.body, target: target, source: source, hint: hint).map { segment.prefix + $0 }
     }
 

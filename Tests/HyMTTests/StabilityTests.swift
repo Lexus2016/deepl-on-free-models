@@ -684,6 +684,26 @@ final class StabilityTests: XCTestCase {
         XCTAssertEqual(backup["usingFallback"] as? Bool, true)
     }
 
+    func testWrappedWebpageTextReachesAppleAsOneSentence() async {
+        let wrapped = "The meeting was moved to Thursday because the main\n    room is being repaired and nobody knows when the work\n    will be finished."
+        let asked = Asked()
+        let configuration = IOSTranslationConfiguration(
+            provider: .custom, baseURL: "https://cloud.example.test/v1", model: "test", apiKey: "",
+            targetCode: "uk", interfaceLanguage: .uk, style: .auto, tone: .standard, preferLocalTranslation: true
+        )
+        ScriptedProvider.reset()
+        let apple = AppleTranslationEngine(translate: { text, _, _ in
+            asked.add(text)
+            return "Зустріч перенесено на четвер, бо головну залу ремонтують і ніхто не знає, коли закінчать."
+        })
+        let bridge = SafariTranslationBridge(loadConfiguration: { configuration }, service: service(apple: apple))
+        let result = await bridge.handle(["operation": "translate", "text": wrapped, "target": "uk"])
+        XCTAssertEqual(result["local"] as? Bool, true)
+        XCTAssertEqual(asked.texts, ["The meeting was moved to Thursday because the main room is being repaired and nobody knows when the work will be finished."])
+        XCTAssertEqual((result["text"] as? String)?.components(separatedBy: "\n").count, 3)
+        XCTAssertEqual(ScriptedProvider.prompts.count, 0)
+    }
+
     func testSlowModelIsReportedAsATimeout() async {
         ScriptedProvider.reset { _ in Thread.sleep(forTimeInterval: 1); return "Доброго ранку." }
         let configuration = IOSTranslationConfiguration(

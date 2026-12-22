@@ -614,7 +614,7 @@ test('an old injected object cannot prevent the new engine from loading / Ста
     await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
     await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
     await command('start');await settled(page);
-    assert.equal((await command('status')).version,'1.0.11');assert.equal(calls.length,1);
+    assert.equal((await command('status')).version,'1.0.12');assert.equal(calls.length,1);
     await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
     await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
     assert.equal(await page.evaluate(()=>__listeners.length),2);
@@ -1136,4 +1136,20 @@ test('popup and badge support all nine app languages / Панель і плаш�
       }finally{await popup.close()}
     }
   }finally{await page.close()}
+});
+
+test('source line breaks are sent as spaces, preformatted ones are kept / Переноси коду сторінки надсилаємо як пробіли',async()=>{
+  const {page,calls,command}=await setup('<p id="a">The main\n      room is being\n      repaired.</p><p id="b">Read the\n   <a href="/x">whole\n   story</a> now.</p><p id="c" style="white-space:pre-wrap">First line\nSecond line</p>');
+  await command('start');
+  await page.waitForFunction(()=>document.querySelector('#c').textContent.includes('SECOND LINE'));
+  const texts=calls.filter(call=>call.operation==='translate').map(call=>call.text);
+  assert.ok(texts.includes('The main room is being repaired.'),JSON.stringify(texts));
+  assert.ok(texts.includes('Read the whole story now.'),JSON.stringify(texts));
+  assert.ok(texts.includes('First line\nSecond line'),JSON.stringify(texts));
+  const linked=calls.find(call=>call.runs);assert.equal(linked.runs.join(''),linked.text);
+  assert.equal(await page.textContent('#a'),'THE MAIN ROOM IS BEING REPAIRED.');
+  await command('restore');
+  assert.equal(await page.textContent('#a'),'The main\n      room is being\n      repaired.');
+  assert.equal(await page.textContent('#b a'),'whole\n   story');
+  await page.close();
 });
