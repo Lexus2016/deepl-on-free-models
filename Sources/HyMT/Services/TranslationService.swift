@@ -181,20 +181,24 @@ struct TranslationBlock {
         var run: [TextChunk] = []
 
         func flush() {
-            var rest = run[...]
-            while !rest.isEmpty {
-                var count = 0, characters = 0, lastSentence = 0
-                for chunk in rest.prefix(maxLines) {
-                    characters += chunk.text.count
-                    if count > 0, characters > maxCharacters { break }
-                    count += 1
-                    if endsSentence(chunk.text) { lastSentence = count }
+            for segment in segments(of: run) {
+                var rest = segment.chunks[...]
+                while !rest.isEmpty {
+                    var count = 0, characters = 0, lastSentence = 0
+                    for chunk in rest.prefix(maxLines) {
+                        characters += chunk.text.count
+                        if count > 0, characters > maxCharacters { break }
+                        count += 1
+                        if endsSentence(chunk.text) { lastSentence = count }
+                    }
+                    // Do not cut a wrapped sentence in half when the limit hits.
+                    if segment.wrapped, count < rest.count, lastSentence > 0 { count = lastSentence }
+                    let part = Array(rest.prefix(count))
+                    result.append(TranslationBlock(
+                        chunks: part, kind: part.count == 1 ? .line : segment.wrapped ? .wrapped : .lines
+                    ))
+                    rest = rest.dropFirst(count)
                 }
-                // Do not cut a wrapped sentence in half when the limit hits.
-                if count < rest.count, lastSentence > 0 { count = lastSentence }
-                let part = Array(rest.prefix(count))
-                result.append(TranslationBlock(chunks: part, kind: kind(of: part)))
-                rest = rest.dropFirst(count)
             }
             run = []
         }
@@ -205,7 +209,9 @@ struct TranslationBlock {
                 result.append(TranslationBlock(chunks: [chunk], kind: .line))
                 continue
             }
-            if !run.isEmpty, chunk.separatorBefore != "\n" { flush() }
+            // Lines of one paragraph follow each other at the same indentation.
+            if let last = run.last, chunk.separatorBefore.filter({ $0 == "\n" }).count != 1
+                || (run.count > 1 && chunk.separatorBefore != last.separatorBefore) { flush() }
             run.append(chunk)
         }
         flush()
@@ -226,26 +232,55 @@ struct TranslationBlock {
         return ".!?…:;。！？".contains(last)
     }
 
+    private enum Link { case none, weak, strong }
+
     /// Mail and PDF text is broken in the middle of sentences at an even width;
-    /// a list of short items or "key: value" lines is not. Only the first may
-    /// be joined into one paragraph.
-    private static func kind(of chunks: [TextChunk]) -> Kind {
-        guard chunks.count > 1 else { return .line }
-        let widths = chunks.dropLast().map(\.text.count)
-        guard let shortest = widths.min(), let longest = widths.max(),
-              shortest >= 40, shortest * 10 >= longest * 6,
-              chunks.filter({
-                  $0.text.range(of: #"^[\p{L}\d .-]{1,30}[:=]\s"#, options: .regularExpression) != nil
-              }).count <= 1 else { return .lines }
-        var continued = 0
-        for (previous, next) in zip(chunks, chunks.dropFirst()) where !endsSentence(previous.text) {
-            if next.text.first?.isLowercase == true {
-                continued += 1
-            } else if previous.text.count < 50 {
-                return .lines
+    /// headings, signatures, short items and "key: value" lines stand alone.
+    private static func link(_ previous: String, _ next: String) -> Link {
+        guard previous.count >= 40 else { return .none }
+        if endsSentence(previous) { return next.count >= 40 ? .weak : .none }
+        if next.first?.isLowercase == true { return .strong }
+        return previous.count >= 50 ? .weak : .none
+    }
+
+    /// Parts of a run whose lines belong to one flowing paragraph, and the
+    /// separate lines between them.
+    private static func segments(of run: [TextChunk]) -> [(chunks: [TextChunk], wrapped: Bool)] {
+        func split(_ chunks: [TextChunk], _ keep: (Link) -> Bool) -> [[TextChunk]] {
+            chunks.reduce(into: []) { groups, chunk in
+                if let last = groups.last?.last, keep(link(last.text, chunk.text)) {
+                    groups[groups.count - 1].append(chunk)
+                } else {
+                    groups.append([chunk])
+                }
             }
         }
-        return continued * 2 >= chunks.count - 1 ? .wrapped : .lines
+        func isWrapped(_ chunks: [TextChunk]) -> Bool {
+            let widths = chunks.dropLast().map(\.text.count)
+            guard let shortest = widths.min(), let longest = widths.max(), shortest * 10 >= longest * 6 else { return false }
+            let fields = chunks.filter {
+                $0.text.range(of: #"^[\p{L}\d .-]{1,30}[:=]\s"#, options: .regularExpression) != nil
+            }
+            let strong = zip(chunks, chunks.dropFirst()).filter { link($0.text, $1.text) == .strong }
+            return fields.count <= 1 && strong.count * 2 >= chunks.count - 1
+        }
+
+        var result: [(chunks: [TextChunk], wrapped: Bool)] = []
+        func add(_ chunks: [TextChunk], wrapped: Bool) {
+            if !wrapped, let last = result.last, !last.wrapped {
+                result[result.count - 1].chunks += chunks
+            } else {
+                result.append((chunks, wrapped))
+            }
+        }
+        for group in split(run, { $0 != .none }) {
+            if isWrapped(group) {
+                add(group, wrapped: true)
+            } else {
+                for part in split(group, { $0 == .strong }) { add(part, wrapped: isWrapped(part)) }
+            }
+        }
+        return result
     }
 
     /// Spreads a translated paragraph over as many lines as the source had.
@@ -330,6 +365,8 @@ final class TranslationService: @unchecked Sendable {
         let config: BackendConfig
         let retryRateLimit: Bool
         let sourceLanguage: Language?
+        /// The language of the whole text, for lines too short to tell.
+        let languageHint: String?
 
         /// Apple only takes over when no style or tone was asked for.
         var prefersApple: Bool { config.preferLocalTranslation == true && style == .auto && tone == .standard }
@@ -351,7 +388,8 @@ final class TranslationService: @unchecked Sendable {
                 do {
                     let chunks = TextChunker.chunks(from: text)
                     let request = Request(style: style, tone: tone, target: target, config: config,
-                                          retryRateLimit: retryRateLimit, sourceLanguage: sourceLanguage)
+                                          retryRateLimit: retryRateLimit, sourceLanguage: sourceLanguage,
+                                          languageHint: AppleTranslationEngine.language(of: text))
                     let blocks = TranslationBlock.blocks(from: chunks)
                     let width = config.isLocalEndpoint ? 1 : 3
                     continuation.yield(.progress(0, chunks.count))
@@ -431,7 +469,7 @@ final class TranslationService: @unchecked Sendable {
                 for (index, chunk) in block.chunks.enumerated() {
                     if let line = try await localTranslation(
                         text: chunk.text, style: request.style, tone: request.tone, target: request.target,
-                        config: request.config, sourceLanguage: request.sourceLanguage
+                        config: request.config, sourceLanguage: request.sourceLanguage, languageHint: request.languageHint
                     ) {
                         ready[index] = LineResult(
                             text: TokenRestorer.preserveTrailingPunctuation(source: chunk.text, translated: line), kind: .local
@@ -454,7 +492,8 @@ final class TranslationService: @unchecked Sendable {
         let lines = block.chunks.map(\.text)
         guard let text = try await localTranslation(
             text: lines.joined(separator: block.kind == .wrapped ? " " : "\n"), style: request.style, tone: request.tone,
-            target: request.target, config: request.config, sourceLanguage: request.sourceLanguage
+            target: request.target, config: request.config, sourceLanguage: request.sourceLanguage,
+            languageHint: request.languageHint
         ) else { return nil }
         let result = block.kind == .wrapped ? TranslationBlock.rewrap(text, like: lines) : text.components(separatedBy: "\n")
         guard result.count == lines.count, !result.contains(where: { $0.allSatisfy(\.isWhitespace) }) else { return nil }
@@ -518,9 +557,12 @@ final class TranslationService: @unchecked Sendable {
             return LineResult(text: prefix + body, kind: .unchanged)
         }
 
-        if !preserveMarkdown, let local = try await localTranslation(
+        // The marker of a list item or a heading is kept apart in `prefix`, so
+        // only formatting inside the text needs a provider.
+        if let local = try await localTranslation(
             text: body, style: request.style, tone: request.tone,
-            target: target, config: request.config, sourceLanguage: request.sourceLanguage
+            target: target, config: request.config, sourceLanguage: request.sourceLanguage,
+            languageHint: request.languageHint
         ) {
             return LineResult(
                 text: prefix + TokenRestorer.preserveTrailingPunctuation(source: body, translated: local), kind: .local
@@ -613,7 +655,7 @@ final class TranslationService: @unchecked Sendable {
             requiresMarkdownStructure: preserve
         )
         if let restored = TokenRestorer.restore(source: text, translated: result.text) {
-            return (restored, result.warning)
+            return (Self.withLineEndings(of: text, restored), result.warning)
         }
         throw TranslationError.degenerateResponse
     }
@@ -633,33 +675,64 @@ final class TranslationService: @unchecked Sendable {
     /// Local translation never replaces explicit style, tone or Markdown instructions.
     /// Локальний переклад не підміняє явні вказівки стилю, тону чи Markdown.
     func localTranslation(text: String, style: TranslationStyle = .auto, tone: TranslationTone = .standard,
-                          target: Language, config: BackendConfig, sourceLanguage: Language? = nil, respectMarkdown: Bool = true) async throws -> String? {
+                          target: Language, config: BackendConfig, sourceLanguage: Language? = nil,
+                          languageHint: String? = nil, respectMarkdown: Bool = true) async throws -> String? {
         try Task.checkCancellation()
         guard config.preferLocalTranslation == true, style == .auto, tone == .standard,
               (!respectMarkdown || !MarkdownDetector.contains(text)) else { return nil }
-        // Apple takes every line for a sentence of its own, so a sentence broken
-        // by line wraps has to be joined first, in documents as well.
-        // Apple вважає кожен рядок окремим реченням, тому розірвані речення спершу з'єднуємо.
-        if text.contains("\n") {
-            let blocks = TranslationBlock.blocks(from: TextChunker.chunks(from: text))
-            if blocks.contains(where: { $0.kind == .wrapped }) {
-                var result = String(text.prefix(while: \.isWhitespace))
-                for block in blocks {
-                    let lines = block.chunks.map(\.text), wrapped = block.kind == .wrapped
-                    guard let translated = try await localTranslation(
-                        text: lines.joined(separator: wrapped ? " " : "\n"), style: style, tone: tone, target: target,
-                        config: config, sourceLanguage: sourceLanguage, respectMarkdown: respectMarkdown
-                    ) else { return nil }
-                    let output = wrapped
-                        ? TranslationBlock.rewrap(translated, like: lines) : translated.components(separatedBy: "\n")
-                    guard output.count == lines.count else { return nil }
-                    for (chunk, line) in zip(block.chunks, output) { result += chunk.separatorBefore + line }
-                }
-                return result + String(text.reversed().prefix(while: \.isWhitespace).reversed())
-            }
+        guard respectMarkdown, text.contains(where: \.isNewline) else {
+            return try await askApple(text, target: target, source: sourceLanguage, hint: languageHint)
         }
+
+        // Apple takes every line for a sentence of its own, so sentences broken
+        // by line wraps are joined first; everything else stays a line.
+        // Apple вважає кожен рядок окремим реченням, тому розірвані речення спершу з'єднуємо.
+        let hint = languageHint ?? AppleTranslationEngine.language(of: text)
+        var result = String(text.prefix(while: \.isWhitespace))
+        for block in TranslationBlock.blocks(from: TextChunker.chunks(from: text)) {
+            let lines = block.chunks.map(\.text)
+            var output: [String]?
+            if block.kind == .wrapped {
+                output = try await askApple(lines.joined(separator: " "), target: target, source: sourceLanguage, hint: hint)
+                    .map { TranslationBlock.rewrap($0, like: lines) }
+            } else if block.kind == .lines {
+                output = try await askApple(lines.joined(separator: "\n"), target: target, source: sourceLanguage, hint: hint)
+                    .map { $0.components(separatedBy: "\n") }
+            }
+            if output?.count != lines.count {
+                var single: [String] = []
+                for line in lines {
+                    guard let translated = try await localLine(line, target: target, source: sourceLanguage, hint: hint) else {
+                        return nil
+                    }
+                    single.append(translated)
+                }
+                output = single
+            }
+            for (chunk, line) in zip(block.chunks, output ?? []) { result += chunk.separatorBefore + line }
+        }
+        result += String(text.reversed().prefix(while: \.isWhitespace).reversed())
+        return Self.withLineEndings(of: text, result)
+    }
+
+    /// Addresses and numbers stay, and a list marker is not part of the text.
+    /// Адреси й числа лишаються, а позначка списку не є частиною тексту.
+    private func localLine(_ text: String, target: Language, source: Language?, hint: String?) async throws -> String? {
+        if TokenRestorer.containsOnlyProtectedText(text) { return text }
+        let segment = parseSegment(text) ?? Segment(prefix: "", body: text)
+        if TokenRestorer.containsOnlyProtectedText(segment.body) { return text }
+        guard !MarkdownDetector.contains(segment.body) else { return nil }
+        return try await askApple(segment.body, target: target, source: source, hint: hint).map { segment.prefix + $0 }
+    }
+
+    /// The hint helps only a text whose own language is not clear.
+    /// Підказка потрібна лише тексту, мова якого сама не зрозуміла.
+    private func askApple(_ text: String, target: Language, source: Language?, hint: String?) async throws -> String? {
+        try Task.checkCancellation()
+        let known = source.flatMap { $0 == .auto ? nil : $0.code }
+        let code = known ?? hint.flatMap { AppleTranslationEngine.language(of: text) == nil ? $0 : nil }
         do {
-            guard let answer = try await apple.translate(text, sourceLanguage?.code, target.code),
+            guard let answer = try await apple.translate(text, code, target.code),
                   let result = Self.withLineBreaks(of: text, answer),
                   !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   Self.hasTargetScript(result, target: target.code),
@@ -671,6 +744,12 @@ final class TranslationService: @unchecked Sendable {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
             return nil
         }
+    }
+
+    /// Windows files keep their line endings.
+    static func withLineEndings(of source: String, _ text: String) -> String {
+        guard source.contains("\r\n") else { return text }
+        return text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n")
     }
 
     /// A whole paragraph is translated once; run boundaries belong to the original DOM.

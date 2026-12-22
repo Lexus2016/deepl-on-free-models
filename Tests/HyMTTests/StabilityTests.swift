@@ -244,6 +244,62 @@ final class StabilityTests: XCTestCase {
         XCTAssertEqual(Array(lines[3...]), ["", "Milk", "Bread", ""])
     }
 
+    func testWrappedSentencesAreJoinedBesideOtherLines() async throws {
+        let wrapped = "The meeting was moved to Thursday because the main\nroom is being repaired and nobody knows when the work\nwill be finished."
+        let joined = wrapped.replacingOccurrences(of: "\n", with: " ")
+        let answer = "Зустріч перенесено на четвер, бо головну залу ремонтують і ніхто не знає, коли закінчать."
+        var local = config("https://cloud.example.test")
+        local.preferLocalTranslation = true
+        let uk = Language.with(code: "uk")!
+        let cases: [(before: String, after: String, expectedAfter: String)] = [
+            ("Important\n", "", ""),
+            ("", "\nBest regards,\nJohn", "\nРядок\nРядок"),
+            ("", "\nhttps://example.com/a/b", "\nhttps://example.com/a/b"),
+            ("", "\n- first item\n1. second item\n2024", "\n- Рядок\n1. Рядок\n2024"),
+            ("  \n", "\n\n", "\n\n")
+        ]
+        for item in cases {
+            for ending in ["\n", "\r\n"] {
+                let asked = Asked()
+                let service = service(apple: AppleTranslationEngine(translate: { text, _, _ in
+                    asked.add(text)
+                    return text == joined ? answer : text.components(separatedBy: "\n").map { _ in "Рядок" }.joined(separator: "\n\n")
+                }))
+                ScriptedProvider.reset()
+                let source = (item.before + wrapped + item.after).replacingOccurrences(of: "\n", with: ending)
+                let block = try await service.translateBlock(text: source, style: .auto, tone: .standard, target: uk, config: local)
+                XCTAssertTrue(asked.texts.contains(joined), source)
+                XCTAssertEqual(ScriptedProvider.prompts.count, 0)
+                let lines = block.text.replacingOccurrences(of: "\r\n", with: "\n")
+                XCTAssertTrue(lines.hasSuffix(item.expectedAfter), lines)
+                XCTAssertEqual(lines.components(separatedBy: "\n").count, (item.before + wrapped + item.after).components(separatedBy: "\n").count)
+                XCTAssertEqual(block.text.contains("\r\n"), ending == "\r\n")
+                XCTAssertEqual(block.text.unicodeScalars.filter { $0 == "\r" }.count,
+                               ending == "\n" ? 0 : block.text.unicodeScalars.filter { $0 == "\n" }.count)
+
+                var pane = ""
+                for try await event in service.stream(text: source, style: .auto, tone: .standard, target: uk, config: local) {
+                    if case .chunk(let piece) = event { pane += piece }
+                }
+                XCTAssertEqual(ScriptedProvider.prompts.count, 0)
+                XCTAssertTrue(pane.contains("Зустріч перенесено"))
+            }
+        }
+    }
+
+    func testIndentedWrappedTextIsJoinedAndKeepsItsIndentation() async throws {
+        let text = "    The meeting was moved to Thursday because the main\n    room is being repaired and nobody knows when the work\n    will be finished."
+        var local = config("https://cloud.example.test")
+        local.preferLocalTranslation = true
+        let service = service(apple: AppleTranslationEngine(translate: { text, _, _ in
+            text.contains("\n") || !text.contains("main room") ? "Окремий рядок" : "Зустріч перенесено на четвер, бо головну залу ремонтують і ніхто не знає, коли закінчать."
+        }))
+        let result = try await service.localTranslation(text: text, target: Language.with(code: "uk")!, config: local)
+        let lines = try XCTUnwrap(result).components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertTrue(lines.allSatisfy { $0.hasPrefix("    ") && !$0.contains("Окремий") })
+    }
+
     func testTextAppleCanTranslateNeverReachesAProvider() async throws {
         let words = ["Milch": "Milk", "Brot": "Bread", "Butter": "Butter spread"]
         var local = config("https://cloud.example.test")
