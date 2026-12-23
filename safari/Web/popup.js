@@ -72,8 +72,11 @@ elements.translate.addEventListener("click", async () => {
     // Повертаємо оригінал старого перекладу; старі обробники не реагують на page-v2.
     try { await browser.tabs.sendMessage(tabId, {type: "page", operation: "restore"}); } catch {}
     await browser.scripting.executeScript({target: {tabId}, files: ["strings.js", "content.js"]});
-    render(await page("start"));
-  } catch { elements.status.textContent = t("page"); }
+  } catch { elements.status.textContent = t("page"); return; }
+  // Injected but silent: Safari may still hold files from before an update.
+  // Скрипт вставлено, але він мовчить: Safari міг зберегти файли, старіші за оновлення.
+  try { render(await page("start")); }
+  catch { elements.status.textContent = t("restart"); }
 });
 elements.stop.addEventListener("click", async () => { try { render(await page("stop")); } catch {} });
 elements.restore.addEventListener("click", async () => { try { render(await page("restore")); } catch {} });

@@ -58,7 +58,7 @@ async function setup(html, translate = async text => text.toUpperCase(), options
       return root;
     };
   });
-  await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
+  if (!options.oldPopup) await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
   await page.addScriptTag({path: path.join(__dirname, '../Web/content.js')});
   const command = operation => page.evaluate(operation => { for (const listener of __listeners) { const result = listener({type: 'page-v2', operation, target: 'uk', language: 'uk'}); if (result !== undefined) return result; } }, operation);
   return {page, calls, command};
@@ -614,7 +614,7 @@ test('an old injected object cannot prevent the new engine from loading / Ста
     await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
     await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
     await command('start');await settled(page);
-    assert.equal((await command('status')).version,'1.0.12');assert.equal(calls.length,1);
+    assert.equal((await command('status')).version,'1.0.13');assert.equal(calls.length,1);
     await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
     await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
     assert.equal(await page.evaluate(()=>__listeners.length),2);
@@ -1152,4 +1152,49 @@ test('source line breaks are sent as spaces, preformatted ones are kept / Пер
   assert.equal(await page.textContent('#a'),'The main\n      room is being\n      repaired.');
   assert.equal(await page.textContent('#b a'),'whole\n   story');
   await page.close();
+});
+
+// Safari keeps the previous popup until it restarts; that popup injects content.js alone.
+// Safari тримає попередню панель до перезапуску, а вона вставляє лише content.js.
+test('translates when an old popup injects only the page script / Працює зі старою панеллю',async()=>{
+  const {page,command}=await setup('<p>Hello world</p>',async text=>text.toUpperCase(),{oldPopup:true});
+  try{
+    await command('start');await settled(page);
+    assert.equal(await page.textContent('p'),'HELLO WORLD');
+    const label=await page.locator('[data-deepl-ofm-progress]').getAttribute('aria-label');
+    assert.ok(label && !label.includes('undefined'),label);
+  }finally{await page.close()}
+});
+
+test('built-in badge texts match the English table / Вбудовані тексти збігаються з таблицею',async()=>{
+  const source=await fs.readFile(path.join(__dirname,'../Web/content.js'),'utf8');
+  const built=Function('return '+source.match(/const builtIn = (\{[\s\S]*?\n  \});/)[1])();
+  Function(await fs.readFile(path.join(__dirname,'../Web/strings.js'),'utf8'))();
+  const en=globalThis.__deepLOFMStrings.en;delete globalThis.__deepLOFMStrings;
+  const needed=Object.keys(en).filter(key=>/^(badge|reason_)/.test(key)||['scanning','fallback'].includes(key));
+  assert.deepEqual(Object.keys(built).sort(),needed.sort());
+  for(const key of needed)assert.equal(built[key],en[key],key);
+});
+
+test('popup tells a failed start apart from a page Safari forbids / Різні причини невдалого запуску',async()=>{
+  for(const [failing,expected] of [['inject',/regular website/],['start',/Quit Safari/]]){
+    const page=await browser.newPage();
+    try{
+      await page.goto(origin);
+      await page.setContent(await fs.readFile(path.join(__dirname,'../Web/popup.html'),'utf8'));
+      await page.evaluate(failing=>{
+        globalThis.browser={
+          storage:{local:{get:async()=>({}),set:async()=>{}}},
+          runtime:{sendMessage:async()=>({provider:'Test',target:'en',ready:true,language:'en',languages:[{code:'en',name:'English'}]})},
+          tabs:{query:async()=>[{id:1,url:'https://example.test'}],sendMessage:async(_id,message)=>message.operation==='status'?{phase:'idle',completed:0,total:0}:undefined},
+          scripting:{executeScript:async()=>{if(failing==='inject')throw new Error('denied')}}
+        };
+      },failing);
+      await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
+      await page.addScriptTag({path:path.join(__dirname,'../Web/popup.js')});
+      await page.locator('#translate:not([disabled])').click();
+      await page.waitForFunction(()=>/regular|Quit/.test(document.getElementById('status').textContent));
+      assert.match(await page.locator('#status').textContent(),expected,failing);
+    }finally{await page.close()}
+  }
 });

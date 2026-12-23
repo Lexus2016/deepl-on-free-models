@@ -1,12 +1,39 @@
 /* Reversible, viewport-driven translation in Safari's isolated extension world.
    Зворотний переклад області екрана в ізольованому середовищі Safari. */
 (() => {
-  const version = "1.0.12";
+  const version = "1.0.13";
   if (globalThis.__deepLOFMPage?.version === version) return;
   globalThis.__deepLOFMPage?.dispose?.();
   const excluded = "script,style,noscript,textarea,input:not([type=button],[type=submit],[type=reset]),select,option,pre,code,kbd,samp,svg,math,iframe,canvas,video,audio,object,embed,[contenteditable]:not([contenteditable='false']),[translate='no'],[aria-hidden='true'],.notranslate,template";
   let generation = 0, timer = null, observer = null, positionTimer = null, retryTimer = null, countdownTimer = null, target, pageURL, indicator = null, indicatorText = null, indicatorMeter = null;
-  const strings = globalThis.__deepLOFMStrings, systemLanguage = navigator.language.slice(0, 2).toLowerCase();
+  // A popup kept by Safari from before an update injects this file alone, without strings.js.
+  // Панель, яку Safari зберіг до оновлення, вставляє лише цей файл, без strings.js.
+  const builtIn = {
+    scanning: "Checking text in this area…",
+    fallback: "Backup provider",
+    reason_rateLimited: "request limit",
+    reason_translation: "translation could not be validated",
+    reason_setup: "check settings",
+    reason_connection: "connection unavailable",
+    reason_timeout: "too slow or still loading the model",
+    reason_other: "provider error",
+    badgeRetry: "Retry",
+    badgeClose: "Hide translation progress",
+    badgeWaiting: "Request limit reached. Continuing in {seconds}s. Attempt {attempt} of 3.",
+    badgeRateLimited: "Provider limit reached. Wait and start again.",
+    badgeSetup: "Check provider settings in DeepL-oFM.",
+    badgeConnection: "Cannot connect to the translation provider.",
+    badgeTimeout: "The model is slow or still loading. Wait a little and press Retry.",
+    badgeError: "Translation stopped after an error. Press Retry.",
+    badgeStopped: "Translation stopped",
+    badgeEmpty: "No text to translate in this area",
+    badgeRunning: "Translating this area: {n} of {total}",
+    badgeArea: "This area: {n} of {total}",
+    badgeScroll: ". Scroll to continue.",
+    badgeLocal: " Apple translation on device.",
+    badgeFailed: " Failed: {failed}."
+  };
+  const strings = globalThis.__deepLOFMStrings ?? {en: builtIn}, systemLanguage = navigator.language.slice(0, 2).toLowerCase();
   let interfaceLanguage = Object.hasOwn(strings, systemLanguage) ? systemLanguage : "en", positionKey = "", dirty = false;
   let indicatorDismissed = false, indicatorRetry = null, indicatorClose = null;
   const scrollers = new Set();
