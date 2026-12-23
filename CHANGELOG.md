@@ -4,6 +4,18 @@ All notable changes to DeepL-oFM. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.11] (2026-12-23)
+
+Mac only. Mac 2.0.11 (25), Safari extension 1.0.13.
+
+- Safari: "Translate page" no longer does nothing after the app was updated while Safari stayed open. If a translation still cannot start, the panel now says to quit Safari and open it again instead of asking for a regular website.
+
+### Українською
+
+Лише Mac. Mac 2.0.11 (25), розширення Safari 1.0.13.
+
+- Safari: «Перекласти сторінку» більше не мовчить після оновлення застосунку з відкритим Safari. Якщо переклад усе ж не запускається, панель радить закрити й знову відкрити Safari, а не відкрити звичайну вебсторінку.
+
 ## [2.0.10] (2026-12-22)
 
 Mac and Windows now share the version number. Mac 2.0.10 (24), Windows 2.0.10, Safari extension 1.0.12, iPhone direct build 2.0.6 (23).
