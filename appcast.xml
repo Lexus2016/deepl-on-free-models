@@ -6,6 +6,19 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>DeepL-oFM</title>
         <item>
+            <title>2.0.11</title>
+            <pubDate>Wed, 23 Dec 2026 11:45:15 +0100</pubDate>
+            <sparkle:version>25</sparkle:version>
+            <sparkle:shortVersionString>2.0.11</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[Safari: "Translate page" works again after the app was updated while Safari stayed open. If a translation still cannot start, the panel now asks you to quit Safari and open it again.
+
+Safari: «Перекласти сторінку» знову працює після оновлення застосунку з відкритим Safari. Якщо переклад усе ж не запускається, панель радить закрити Safari та відкрити його знову.
+]]></description>
+            <enclosure url="https://github.com/Lexus2016/deepl-on-free-models/releases/download/v2.0.11/DeepL-oFM-2.0.11.dmg" length="5360046" type="application/octet-stream" sparkle:edSignature="1/HFbh3NQITYDrg/ULZECFnL/0ns7rfo893dQnBo82YoH20my1n/hvVIWzrzj3Ocm/SMx4E0wLH7lsYWI/hDDA=="/>
+        </item>
+        <item>
             <title>2.0.10</title>
             <pubDate>Tue, 22 Dec 2026 12:02:55 +0100</pubDate>
             <link>https://github.com/Lexus2016/deepl-on-free-models</link>
@@ -313,6 +326,6 @@ If you are on 1.0.6, this is the first update delivered through Sparkle.
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: HoGvZG7Zp+KyKEIi1L/2G4lt8W2L2ROxj9sXvL7donxLaaqVu/bYoq0ZbqaQTcel2djJLzK85l0EluMwA0sOAQ==
-length: 29360
+edSignature: lCNIm+i03CaEllqiASY/fAJw27DkKfP5qm/6FZeUmvEacdanmzbpx+Ny3szJeScWIO+ceCrdV69dbBol5ACVAg==
+length: 30634
 -->
