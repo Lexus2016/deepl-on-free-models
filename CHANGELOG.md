@@ -4,16 +4,16 @@ All notable changes to DeepL-oFM. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.0.12] (2026-12-31)
 
-Safari extension 1.0.14.
+Mac only. Mac 2.0.12 (26), Safari extension 1.0.14.
 
 - A failed translation now says when the on-device Apple language for that text is not downloaded. The badge on the page, the extension popup and the app offer to download it: the button opens DeepL-oFM with the system download dialog.
 - The error and progress bars no longer cover the last lines of a translation in the app.
 
 ### Українською
 
-Розширення Safari 1.0.14.
+Лише Mac. Mac 2.0.12 (26), розширення Safari 1.0.14.
 
 - Коли переклад не вдався, а мову Apple для цього тексту не завантажено, про це тепер сказано прямо. Плашка на сторінці, панель розширення й застосунок пропонують завантажити її: кнопка відкриває DeepL-oFM із системним вікном завантаження.
 - Плашки помилки та ходу перекладу в застосунку більше не закривають останні рядки перекладу.
