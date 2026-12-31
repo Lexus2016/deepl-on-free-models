@@ -6,6 +6,29 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>DeepL-oFM</title>
         <item>
+            <title>2.0.12</title>
+            <pubDate>Thu, 31 Dec 2026 14:39:03 +0100</pubDate>
+            <sparkle:version>26</sparkle:version>
+            <sparkle:shortVersionString>2.0.12</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[
+Mac only. Mac 2.0.12 (26), Safari extension 1.0.14.
+
+- A failed translation now says when the on-device Apple language for that text is not downloaded. The badge on the page, the extension popup and the app offer to download it: the button opens DeepL-oFM with the system download dialog.
+- The error and progress bars no longer cover the last lines of a translation in the app.
+
+### Українською
+
+Лише Mac. Mac 2.0.12 (26), розширення Safari 1.0.14.
+
+- Коли переклад не вдався, а мову Apple для цього тексту не завантажено, про це тепер сказано прямо. Плашка на сторінці, панель розширення й застосунок пропонують завантажити її: кнопка відкриває DeepL-oFM із системним вікном завантаження.
+- Плашки помилки та ходу перекладу в застосунку більше не закривають останні рядки перекладу.
+
+]]></description>
+            <enclosure url="https://github.com/Lexus2016/deepl-on-free-models/releases/download/v2.0.12/DeepL-oFM-2.0.12.dmg" length="5388355" type="application/octet-stream" sparkle:edSignature="9TucvgrRZeF31aJ76J5H80MpPEYnGsX5sar4ODIAP+g21odQQnCud7WVqYCCq5BT9igbEsnjMJ+41Q+x3jAYCw=="/>
+        </item>
+        <item>
             <title>2.0.11</title>
             <pubDate>Wed, 23 Dec 2026 11:45:15 +0100</pubDate>
             <sparkle:version>25</sparkle:version>
@@ -326,6 +349,6 @@ If you are on 1.0.6, this is the first update delivered through Sparkle.
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: lCNIm+i03CaEllqiASY/fAJw27DkKfP5qm/6FZeUmvEacdanmzbpx+Ny3szJeScWIO+ceCrdV69dbBol5ACVAg==
-length: 30634
+edSignature: 9kVNif4ZuDgBganQtLKinKYX93PY/jVDjj1d5nLLsONQJXq+ZR9wVzx3TPdZlhUjwJg72m0Mx2Zm8yrDaS0IBg==
+length: 32485
 -->
