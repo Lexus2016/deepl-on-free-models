@@ -552,68 +552,66 @@ struct TargetPane: View {
                         )
                     }
                 }
+            }
 
-                if app.isTranslating, !app.translatedText.isEmpty {
-                    VStack {
-                        Spacer()
-                        HStack(spacing: 10) {
-                            ProgressView(
-                                value: Double(app.translationCompleted),
-                                total: Double(max(app.translationTotal, 1))
-                            )
-                            .progressViewStyle(.linear)
-                            .tint(Theme.accent)
-                            Text(L10n.format(
-                                "Translating… %d of %d",
-                                language,
-                                app.translationCompleted,
-                                app.translationTotal
-                            ))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Theme.secondary)
-                            .monospacedDigit()
-                            .fixedSize()
-                            Button(L10n.t("Stop", language)) { app.stopTranslation() }
-                                .accessibilityIdentifier("stop-translation")
-                        }
-                        .padding(11)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(Theme.chromeRaised)
-                        )
-                        .padding(12)
-                    }
-                } else if let error = app.resultNotice {
-                    VStack {
-                        Spacer()
-                        HStack(alignment: .top, spacing: 9) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Theme.danger)
-                            Text(error)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Theme.text.opacity(0.9))
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 8)
-                            Button(L10n.t("Retry", language)) {
-                                app.translate(force: true)
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(Theme.danger)
-                        }
-                        .padding(11)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(Color(hex: 0x2A1A1C))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(Theme.danger.opacity(0.35), lineWidth: 1)
-                        )
-                        .padding(12)
-                    }
+            // Below the text, never over it: the last lines must stay readable.
+            // Під текстом, а не поверх нього: останні рядки мають лишатися видимими.
+            if app.isTranslating, !app.translatedText.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView(
+                        value: Double(app.translationCompleted),
+                        total: Double(max(app.translationTotal, 1))
+                    )
+                    .progressViewStyle(.linear)
+                    .tint(Theme.accent)
+                    Text(L10n.format(
+                        "Translating… %d of %d",
+                        language,
+                        app.translationCompleted,
+                        app.translationTotal
+                    ))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.secondary)
+                    .monospacedDigit()
+                    .fixedSize()
+                    Button(L10n.t("Stop", language)) { app.stopTranslation() }
+                        .accessibilityIdentifier("stop-translation")
                 }
+                .padding(11)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Theme.chromeRaised)
+                )
+                .padding(12)
+                .background(Theme.editorAlt)
+            } else if let error = app.resultNotice {
+                HStack(alignment: .top, spacing: 9) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.danger)
+                    Text(error)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.text.opacity(0.9))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button(L10n.t("Retry", language)) {
+                        app.translate(force: true)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Theme.danger)
+                }
+                .padding(11)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color(hex: 0x2A1A1C))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(Theme.danger.opacity(0.35), lineWidth: 1)
+                )
+                .padding(12)
+                .background(Theme.editorAlt)
             }
 
             PaneFooter(
