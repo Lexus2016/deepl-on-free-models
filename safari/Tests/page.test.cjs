@@ -614,7 +614,7 @@ test('an old injected object cannot prevent the new engine from loading / Ста
     await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
     await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
     await command('start');await settled(page);
-    assert.equal((await command('status')).version,'1.0.13');assert.equal(calls.length,1);
+    assert.equal((await command('status')).version,'1.0.14');assert.equal(calls.length,1);
     await page.addScriptTag({path:path.join(__dirname,'../Web/strings.js')});
     await page.addScriptTag({path:path.join(__dirname,'../Web/content.js')});
     assert.equal(await page.evaluate(()=>__listeners.length),2);
@@ -1197,4 +1197,43 @@ test('popup tells a failed start apart from a page Safari forbids / Різні �
       assert.match(await page.locator('#status').textContent(),expected,failing);
     }finally{await page.close()}
   }
+});
+
+const missingLanguage = {source:'zh-Hans', target:'uk', title:'китайська (спрощена) → українська', platform:'mac'};
+const badgeState = page => page.evaluate(() => {
+  const download = [...__progressRoot.querySelectorAll('button')].find(button => button.textContent === 'Завантажити');
+  return {label: document.querySelector('[data-deepl-ofm-progress]').getAttribute('aria-label'), download: Boolean(download) && !download.hidden};
+});
+const pressDownload = page => page.evaluate(() => [...__progressRoot.querySelectorAll('button')].find(button => button.textContent === 'Завантажити').click());
+
+test('a failure names the language to download and the button asks the app / Помилка називає незавантажену мову, а кнопка звертається до застосунку',async()=>{
+  for(const failure of [{error:'rateLimited',retryAfter:600},{error:'rateLimited',retryAfter:30},{error:'setup'},{error:'translation'}]){
+    const {page,calls,command}=await setup('<p>Bonjour</p>',async text=>text===undefined?{opened:true}:{...failure,missingLanguage},{captureProgressShadow:true});
+    try{
+      await command('start');await page.waitForFunction(()=>['error','waiting','done'].includes(__deepLOFMPage.status().phase));
+      const state=await badgeState(page);
+      assert.match(state.label,/Локальний переклад не завантажено: китайська \(спрощена\) → українська\./);assert.equal(state.download,true);
+      await pressDownload(page);await page.waitForTimeout(50);
+      assert.deepEqual(calls.at(-1),{operation:'downloadLanguage',source:'zh-Hans',target:'uk'});
+      assert.doesNotMatch((await badgeState(page)).label,/Системні параметри/);
+    }finally{await page.close()}
+  }
+});
+
+test('the badge explains the manual way when the app cannot be opened / Якщо застосунок не відкрився, плашка пояснює ручний шлях',async()=>{
+  const {page,command}=await setup('<p>Bonjour</p>',async text=>text===undefined?{opened:false}:{error:'connection',missingLanguage},{captureProgressShadow:true});
+  try{
+    await command('start');await page.waitForFunction(()=>__deepLOFMPage.status().phase==='error');
+    await pressDownload(page);
+    await page.waitForFunction(()=>document.querySelector('[data-deepl-ofm-progress]').getAttribute('aria-label').includes('Мови перекладу'));
+  }finally{await page.close()}
+});
+
+test('a failure without a missing language offers no download / Без відсутньої мови кнопки немає',async()=>{
+  const {page,command}=await setup('<p>Bonjour</p>',async()=>({error:'connection'}),{captureProgressShadow:true});
+  try{
+    await command('start');await page.waitForFunction(()=>__deepLOFMPage.status().phase==='error');
+    const state=await badgeState(page);
+    assert.equal(state.download,false);assert.doesNotMatch(state.label,/не завантажено/);
+  }finally{await page.close()}
 });

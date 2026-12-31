@@ -19,6 +19,9 @@ globalThis.__deepLOFMStrings = {
     badgeRateLimited: "Provider limit reached. Wait and start again.", badgeSetup: "Check provider settings in DeepL-oFM.", badgeConnection: "Cannot connect to the translation provider.",
     badgeTimeout: "The model is slow or still loading. Wait a little and press Retry.", badgeError: "Translation stopped after an error. Press Retry.", badgeStopped: "Translation stopped",
     badgeEmpty: "No text to translate in this area", badgeRunning: "Translating this area: {n} of {total}", badgeArea: "This area: {n} of {total}", badgeScroll: ". Scroll to continue.",
+    badgeMissingLanguage: "Offline translation is not downloaded: {pair}.", badgeDownload: "Download",
+    badgeDownloadMac: "Open System Settings → General → Language & Region → Translation Languages.",
+    badgeDownloadIOS: "Open Settings → Apps → Translate and download the language.",
     badgeLocal: " Apple translation on device.", badgeFailed: " Failed: {failed}."
   },
   uk: {
@@ -39,6 +42,9 @@ globalThis.__deepLOFMStrings = {
     badgeRateLimited: "Досягнуто ліміту сервісу. Зачекайте й запустіть переклад знову.", badgeSetup: "Перевірте налаштування сервісу в DeepL-oFM.", badgeConnection: "Немає з’єднання із сервісом перекладу.",
     badgeTimeout: "Модель повільна або ще завантажується. Трохи зачекайте й натисніть «Повторити».", badgeError: "Переклад зупинено через помилку. Натисніть «Повторити».", badgeStopped: "Переклад зупинено",
     badgeEmpty: "Тут немає тексту для перекладу", badgeRunning: "Перекладаю цю область: {n} із {total}", badgeArea: "Ця область: {n} із {total}", badgeScroll: ". Прокручуйте далі.",
+    badgeMissingLanguage: "Локальний переклад не завантажено: {pair}.", badgeDownload: "Завантажити",
+    badgeDownloadMac: "Відкрийте Системні параметри → Основні → Мова й регіон → Мови перекладу.",
+    badgeDownloadIOS: "Відкрийте Параметри → Програми → Переклад і завантажте мову.",
     badgeLocal: " Переклад Apple на пристрої.", badgeFailed: " Не вдалося: {failed}."
   },
   ru: {
@@ -59,6 +65,9 @@ globalThis.__deepLOFMStrings = {
     badgeRateLimited: "Достигнут лимит сервиса. Подождите и запустите перевод снова.", badgeSetup: "Проверьте настройки сервиса в DeepL-oFM.", badgeConnection: "Нет соединения с сервисом перевода.",
     badgeTimeout: "Модель работает медленно или ещё загружается. Немного подождите и нажмите «Повторить».", badgeError: "Перевод остановлен из-за ошибки. Нажмите «Повторить».", badgeStopped: "Перевод остановлен",
     badgeEmpty: "Здесь нет текста для перевода", badgeRunning: "Перевожу эту область: {n} из {total}", badgeArea: "Эта область: {n} из {total}", badgeScroll: ". Прокрутите дальше.",
+    badgeMissingLanguage: "Локальный перевод не загружен: {pair}.", badgeDownload: "Загрузить",
+    badgeDownloadMac: "Откройте Системные настройки → Основные → Язык и регион → Языки перевода.",
+    badgeDownloadIOS: "Откройте Настройки → Приложения → Перевод и загрузите язык.",
     badgeLocal: " Перевод Apple на устройстве.", badgeFailed: " Не удалось: {failed}."
   },
   de: {
@@ -79,6 +88,9 @@ globalThis.__deepLOFMStrings = {
     badgeRateLimited: "Anbieterlimit erreicht. Warten Sie und starten Sie erneut.", badgeSetup: "Prüfen Sie die Anbietereinstellungen in DeepL-oFM.", badgeConnection: "Keine Verbindung zum Übersetzungsanbieter.",
     badgeTimeout: "Das Modell ist langsam oder wird noch geladen. Warten Sie kurz und drücken Sie „Wiederholen“.", badgeError: "Übersetzung nach einem Fehler gestoppt. Drücken Sie „Wiederholen“.", badgeStopped: "Übersetzung gestoppt",
     badgeEmpty: "Kein Text zum Übersetzen in diesem Bereich", badgeRunning: "Dieser Bereich wird übersetzt: {n} von {total}", badgeArea: "Dieser Bereich: {n} von {total}", badgeScroll: ". Zum Fortfahren scrollen.",
+    badgeMissingLanguage: "Offline-Übersetzung ist nicht geladen: {pair}.", badgeDownload: "Laden",
+    badgeDownloadMac: "Öffnen Sie Systemeinstellungen → Allgemein → Sprache & Region → Übersetzungssprachen.",
+    badgeDownloadIOS: "Öffnen Sie Einstellungen → Apps → Übersetzen und laden Sie die Sprache.",
     badgeLocal: " Apple-Übersetzung auf dem Gerät.", badgeFailed: " Fehlgeschlagen: {failed}."
   },
   fr: {
@@ -99,6 +111,9 @@ globalThis.__deepLOFMStrings = {
     badgeRateLimited: "Limite du fournisseur atteinte. Patientez, puis recommencez.", badgeSetup: "Vérifiez les réglages du fournisseur dans DeepL-oFM.", badgeConnection: "Connexion au fournisseur de traduction impossible.",
     badgeTimeout: "Le modèle est lent ou encore en cours de chargement. Patientez un peu, puis touchez « Réessayer ».", badgeError: "Traduction arrêtée après une erreur. Touchez « Réessayer ».", badgeStopped: "Traduction arrêtée",
     badgeEmpty: "Aucun texte à traduire dans cette zone", badgeRunning: "Traduction de cette zone : {n} sur {total}", badgeArea: "Cette zone : {n} sur {total}", badgeScroll: ". Faites défiler pour continuer.",
+    badgeMissingLanguage: "La traduction hors ligne n’est pas téléchargée : {pair}.", badgeDownload: "Télécharger",
+    badgeDownloadMac: "Ouvrez Réglages Système → Général → Langue et région → Langues de traduction.",
+    badgeDownloadIOS: "Ouvrez Réglages → Apps → Traduire et téléchargez la langue.",
     badgeLocal: " Traduction Apple sur l’appareil.", badgeFailed: " Échecs : {failed}."
   },
   es: {
@@ -119,6 +134,9 @@ globalThis.__deepLOFMStrings = {
     badgeRateLimited: "Límite del proveedor alcanzado. Espera y empieza de nuevo.", badgeSetup: "Revisa los ajustes del proveedor en DeepL-oFM.", badgeConnection: "No se puede conectar con el proveedor de traducción.",
     badgeTimeout: "El modelo es lento o aún se está cargando. Espera un poco y pulsa «Reintentar».", badgeError: "La traducción se detuvo por un error. Pulsa «Reintentar».", badgeStopped: "Traducción detenida",
     badgeEmpty: "No hay texto que traducir en esta zona", badgeRunning: "Traduciendo esta zona: {n} de {total}", badgeArea: "Esta zona: {n} de {total}", badgeScroll: ". Desplázate para continuar.",
+    badgeMissingLanguage: "La traducción sin conexión no está descargada: {pair}.", badgeDownload: "Descargar",
+    badgeDownloadMac: "Abre Ajustes del Sistema → General → Idioma y región → Idiomas de traducción.",
+    badgeDownloadIOS: "Abre Ajustes → Apps → Traducir y descarga el idioma.",
     badgeLocal: " Traducción de Apple en el dispositivo.", badgeFailed: " Fallidos: {failed}."
   },
   pl: {
@@ -139,6 +157,9 @@ globalThis.__deepLOFMStrings = {
     badgeRateLimited: "Osiągnięto limit dostawcy. Poczekaj i zacznij ponownie.", badgeSetup: "Sprawdź ustawienia dostawcy w DeepL-oFM.", badgeConnection: "Brak połączenia z dostawcą tłumaczeń.",
     badgeTimeout: "Model działa wolno lub wciąż się ładuje. Poczekaj chwilę i naciśnij „Ponów”.", badgeError: "Tłumaczenie zatrzymane z powodu błędu. Naciśnij „Ponów”.", badgeStopped: "Tłumaczenie zatrzymane",
     badgeEmpty: "Brak tekstu do tłumaczenia w tym obszarze", badgeRunning: "Tłumaczenie tego obszaru: {n} z {total}", badgeArea: "Ten obszar: {n} z {total}", badgeScroll: ". Przewiń, aby kontynuować.",
+    badgeMissingLanguage: "Tłumaczenie offline nie jest pobrane: {pair}.", badgeDownload: "Pobierz",
+    badgeDownloadMac: "Otwórz Ustawienia systemowe → Ogólne → Język i region → Języki tłumaczenia.",
+    badgeDownloadIOS: "Otwórz Ustawienia → Aplikacje → Tłumacz i pobierz język.",
     badgeLocal: " Tłumaczenie Apple na urządzeniu.", badgeFailed: " Nieudane: {failed}."
   },
   pt: {
@@ -159,6 +180,9 @@ globalThis.__deepLOFMStrings = {
     badgeRateLimited: "Limite do provedor atingido. Aguarde e comece de novo.", badgeSetup: "Verifique os ajustes do provedor no DeepL-oFM.", badgeConnection: "Não foi possível conectar ao provedor de tradução.",
     badgeTimeout: "O modelo está lento ou ainda carregando. Aguarde um pouco e toque em “Tentar novamente”.", badgeError: "Tradução interrompida por um erro. Toque em “Tentar novamente”.", badgeStopped: "Tradução interrompida",
     badgeEmpty: "Nenhum texto para traduzir nesta área", badgeRunning: "Traduzindo esta área: {n} de {total}", badgeArea: "Esta área: {n} de {total}", badgeScroll: ". Role para continuar.",
+    badgeMissingLanguage: "A tradução offline não está transferida: {pair}.", badgeDownload: "Transferir",
+    badgeDownloadMac: "Abra Definições do Sistema → Geral → Idioma e região → Idiomas de tradução.",
+    badgeDownloadIOS: "Abra Definições → Apps → Traduzir e transfira o idioma.",
     badgeLocal: " Tradução da Apple no dispositivo.", badgeFailed: " Falhas: {failed}."
   },
   it: {
@@ -179,6 +203,9 @@ globalThis.__deepLOFMStrings = {
     badgeRateLimited: "Limite del provider raggiunto. Attendi e ricomincia.", badgeSetup: "Controlla le impostazioni del provider in DeepL-oFM.", badgeConnection: "Impossibile connettersi al provider di traduzione.",
     badgeTimeout: "Il modello è lento o ancora in caricamento. Attendi un po’ e premi «Riprova».", badgeError: "Traduzione interrotta per un errore. Premi «Riprova».", badgeStopped: "Traduzione interrotta",
     badgeEmpty: "Nessun testo da tradurre in quest’area", badgeRunning: "Traduzione di quest’area: {n} di {total}", badgeArea: "Quest’area: {n} di {total}", badgeScroll: ". Scorri per continuare.",
+    badgeMissingLanguage: "La traduzione offline non è scaricata: {pair}.", badgeDownload: "Scarica",
+    badgeDownloadMac: "Apri Impostazioni di Sistema → Generali → Lingua e Zona → Lingue di traduzione.",
+    badgeDownloadIOS: "Apri Impostazioni → App → Traduci e scarica la lingua.",
     badgeLocal: " Traduzione Apple sul dispositivo.", badgeFailed: " Non riusciti: {failed}."
   }
 };

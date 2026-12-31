@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import AppKit
+#endif
 
 /// Native-only boundary: browser messages never supply credentials or server URLs.
 /// Захищена межа: повідомлення браузера не задають ключі чи адреси сервера.
@@ -8,6 +11,14 @@ struct SafariTranslationBridge: @unchecked Sendable {
     /// One answer may take this long; a local model may still have to load.
     /// Скільки чекаємо одну відповідь; локальна модель може ще завантажуватися.
     var attemptLimit: @Sendable (BackendConfig) -> Duration = { .seconds($0.isLocalEndpoint ? 120 : 30) }
+    /// false where an extension cannot open the app.
+    var openApp: @Sendable (URL) -> Bool = { url in
+        #if os(macOS)
+        return NSWorkspace.shared.open(url)
+        #else
+        return false
+        #endif
+    }
 
     func handle(_ message: [String: Any]) async -> [String: Any] {
         guard let configuration = loadConfiguration() else {
@@ -29,6 +40,12 @@ struct SafariTranslationBridge: @unchecked Sendable {
                 "fallbackProvider": configuration.availableFallback == nil ? "" : fallbackTitle,
                 "languages": languages.map { ["code": $0.code, "name": $0.displayName(in: language)] }
             ]
+        }
+        if operation == "downloadLanguage" {
+            guard let source = message["source"] as? String, let code = message["target"] as? String,
+                  let target = Language.with(code: code),
+                  let pair = AppleLanguagePair(source: source, target: target.code) else { return ["error": "request"] }
+            return ["opened": openApp(pair.url)]
         }
         guard operation == "translate", message.keys.allSatisfy({ ["operation", "text", "target", "useFallback", "fallbackRequests", "runs"].contains($0) }),
               message["useFallback"] == nil || message["useFallback"] is Bool,
@@ -61,7 +78,9 @@ struct SafariTranslationBridge: @unchecked Sendable {
             }
         } catch { return ["error": "cancelled"] }
         let fallback = configuration.availableFallback
-        guard Self.ready(configuration.backend) || fallback != nil else { return ["error": "setup"] }
+        guard Self.ready(configuration.backend) || fallback != nil else {
+            return await explaining(["error": "setup"], text: text, target: target, configuration: configuration)
+        }
         var count = message["fallbackRequests"] as? Int ?? 0
         let probePrimary = count >= 20
         if probePrimary || message["useFallback"] as? Bool != true { count = 0 }
@@ -130,6 +149,27 @@ struct SafariTranslationBridge: @unchecked Sendable {
             result["fallbackRequests"] = sticky ? count : 0
             result["provider"] = lastUsedFallback ? fallbackTitle : configuration.provider.title
         }
+        return await explaining(result, text: text, target: target, configuration: configuration)
+    }
+
+    /// A failure must say that a download would have kept this text on the device.
+    /// Помилка має казати, що після завантаження мови текст перекладався б на пристрої.
+    private func explaining(
+        _ failure: [String: Any], text: String, target: Language, configuration: IOSTranslationConfiguration
+    ) async -> [String: Any] {
+        guard let pair = await service.missingAppleLanguage(
+            text: text, target: target, config: configuration.backend
+        ) else { return failure }
+        #if os(macOS)
+        let platform = "mac"
+        #else
+        let platform = "ios"
+        #endif
+        var result = failure
+        result["missingLanguage"] = [
+            "source": pair.source, "target": pair.target,
+            "title": pair.title(in: configuration.interfaceLanguage), "platform": platform
+        ]
         return result
     }
 

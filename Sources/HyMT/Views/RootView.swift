@@ -11,6 +11,9 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar()
+            if let request = app.appleDownload {
+                AppleLanguageBanner(request: request).id(request.pair.url)
+            }
             Group {
                 switch app.tab {
                 case .translate:
@@ -42,6 +45,10 @@ struct RootView: View {
         )
         .task {
             app.bootstrap()
+            app.openPendingLink()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openLink)) { _ in
+            app.openPendingLink()
         }
         .onChange(of: app.windowRequest) { _, _ in
             openWindow(id: "main")

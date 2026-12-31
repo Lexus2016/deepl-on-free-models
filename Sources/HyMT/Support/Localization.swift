@@ -144,6 +144,12 @@ enum L10n {
     // MARK: - Tables
 
     private static let ukrainian: [String: String] = [
+        "Download": "Завантажити",
+        "Close": "Закрити",
+        "Offline translation is not downloaded: %@.": "Локальний переклад не завантажено: %@.",
+        "Downloading %@. Confirm the system dialog if it appears.": "Завантажується %@. Підтвердьте в системному вікні, якщо воно з’явиться.",
+        "Downloaded: %@. Translate again to use it.": "Завантажено: %@. Перекладіть ще раз, щоб скористатися.",
+        "Could not download %@. Add it in Language & Region → Translation Languages.": "Не вдалося завантажити %@. Додайте в «Мова й регіон → Мови перекладу».",
         "The model did not answer in time. It may still be loading; try again.": "Модель не відповіла вчасно. Можливо, вона ще завантажується; спробуйте ще раз.",
         "The translation is incomplete.": "Переклад неповний.",
         "Translation stopped.": "Переклад зупинено.",
@@ -499,6 +505,12 @@ enum L10n {
     ]
 
     private static let russian: [String: String] = [
+        "Download": "Загрузить",
+        "Close": "Закрыть",
+        "Offline translation is not downloaded: %@.": "Локальный перевод не загружен: %@.",
+        "Downloading %@. Confirm the system dialog if it appears.": "Загружается %@. Подтвердите в системном окне, если оно появится.",
+        "Downloaded: %@. Translate again to use it.": "Загружено: %@. Переведите ещё раз, чтобы использовать.",
+        "Could not download %@. Add it in Language & Region → Translation Languages.": "Не удалось загрузить %@. Добавьте в «Язык и регион → Языки перевода».",
         "The model did not answer in time. It may still be loading; try again.": "Модель не ответила вовремя. Возможно, она ещё загружается; попробуйте ещё раз.",
         "The translation is incomplete.": "Перевод неполный.",
         "Translation stopped.": "Перевод остановлен.",
@@ -855,6 +867,12 @@ enum L10n {
 
 
     private static let german: [String: String] = [
+        "Download": "Laden",
+        "Close": "Schließen",
+        "Offline translation is not downloaded: %@.": "Offline-Übersetzung ist nicht geladen: %@.",
+        "Downloading %@. Confirm the system dialog if it appears.": "%@ wird geladen. Bestätigen Sie den Systemdialog, falls er erscheint.",
+        "Downloaded: %@. Translate again to use it.": "Geladen: %@. Übersetzen Sie erneut, um sie zu nutzen.",
+        "Could not download %@. Add it in Language & Region → Translation Languages.": "%@ konnte nicht geladen werden. Fügen Sie sie unter „Sprache & Region → Übersetzungssprachen“ hinzu.",
         "The model did not answer in time. It may still be loading; try again.": "Das Modell hat nicht rechtzeitig geantwortet. Möglicherweise wird es noch geladen; versuchen Sie es erneut.",
         "The translation is incomplete.": "Die Übersetzung ist unvollständig.",
         "Translation stopped.": "Übersetzung angehalten.",
@@ -1189,6 +1207,12 @@ enum L10n {
     ]
 
     private static let french: [String: String] = [
+        "Download": "Télécharger",
+        "Close": "Fermer",
+        "Offline translation is not downloaded: %@.": "La traduction hors ligne n’est pas téléchargée : %@.",
+        "Downloading %@. Confirm the system dialog if it appears.": "Téléchargement de %@. Confirmez la fenêtre système si elle apparaît.",
+        "Downloaded: %@. Translate again to use it.": "Téléchargé : %@. Traduisez à nouveau pour l’utiliser.",
+        "Could not download %@. Add it in Language & Region → Translation Languages.": "Impossible de télécharger %@. Ajoutez-la dans « Langue et région → Langues de traduction ».",
         "The model did not answer in time. It may still be loading; try again.": "Le modèle n’a pas répondu à temps. Il est peut-être encore en cours de chargement ; réessayez.",
         "The translation is incomplete.": "La traduction est incomplète.",
         "Translation stopped.": "Traduction arrêtée.",
@@ -1523,6 +1547,12 @@ enum L10n {
     ]
 
     private static let spanish: [String: String] = [
+        "Download": "Descargar",
+        "Close": "Cerrar",
+        "Offline translation is not downloaded: %@.": "La traducción sin conexión no está descargada: %@.",
+        "Downloading %@. Confirm the system dialog if it appears.": "Descargando %@. Confirma el cuadro del sistema si aparece.",
+        "Downloaded: %@. Translate again to use it.": "Descargado: %@. Traduce de nuevo para usarlo.",
+        "Could not download %@. Add it in Language & Region → Translation Languages.": "No se pudo descargar %@. Añádelo en «Idioma y región → Idiomas de traducción».",
         "The model did not answer in time. It may still be loading; try again.": "El modelo no respondió a tiempo. Puede que aún se esté cargando; inténtelo de nuevo.",
         "The translation is incomplete.": "La traducción está incompleta.",
         "Translation stopped.": "Traducción detenida.",
@@ -1857,6 +1887,12 @@ enum L10n {
     ]
 
     private static let polish: [String: String] = [
+        "Download": "Pobierz",
+        "Close": "Zamknij",
+        "Offline translation is not downloaded: %@.": "Tłumaczenie offline nie jest pobrane: %@.",
+        "Downloading %@. Confirm the system dialog if it appears.": "Pobieranie %@. Potwierdź w oknie systemowym, jeśli się pojawi.",
+        "Downloaded: %@. Translate again to use it.": "Pobrano: %@. Przetłumacz ponownie, aby z niego skorzystać.",
+        "Could not download %@. Add it in Language & Region → Translation Languages.": "Nie udało się pobrać %@. Dodaj w „Język i region → Języki tłumaczenia”.",
         "The model did not answer in time. It may still be loading; try again.": "Model nie odpowiedział na czas. Być może nadal się ładuje; spróbuj ponownie.",
         "The translation is incomplete.": "Tłumaczenie jest niepełne.",
         "Translation stopped.": "Tłumaczenie zatrzymane.",
@@ -2191,6 +2227,12 @@ enum L10n {
     ]
 
     private static let portuguese: [String: String] = [
+        "Download": "Transferir",
+        "Close": "Fechar",
+        "Offline translation is not downloaded: %@.": "A tradução offline não está transferida: %@.",
+        "Downloading %@. Confirm the system dialog if it appears.": "A transferir %@. Confirme na janela do sistema, se aparecer.",
+        "Downloaded: %@. Translate again to use it.": "Transferido: %@. Traduza novamente para o utilizar.",
+        "Could not download %@. Add it in Language & Region → Translation Languages.": "Não foi possível transferir %@. Adicione em «Idioma e região → Idiomas de tradução».",
         "The model did not answer in time. It may still be loading; try again.": "O modelo não respondeu a tempo. Pode ainda estar a carregar; tente novamente.",
         "The translation is incomplete.": "A tradução está incompleta.",
         "Translation stopped.": "Tradução interrompida.",
@@ -2525,6 +2567,12 @@ enum L10n {
     ]
 
     private static let italian: [String: String] = [
+        "Download": "Scarica",
+        "Close": "Chiudi",
+        "Offline translation is not downloaded: %@.": "La traduzione offline non è scaricata: %@.",
+        "Downloading %@. Confirm the system dialog if it appears.": "Download di %@ in corso. Conferma la finestra di sistema, se appare.",
+        "Downloaded: %@. Translate again to use it.": "Scaricato: %@. Traduci di nuovo per usarlo.",
+        "Could not download %@. Add it in Language & Region → Translation Languages.": "Impossibile scaricare %@. Aggiungilo in «Lingua e Zona → Lingue di traduzione».",
         "The model did not answer in time. It may still be loading; try again.": "Il modello non ha risposto in tempo. Forse è ancora in caricamento; riprova.",
         "The translation is incomplete.": "La traduzione è incompleta.",
         "Translation stopped.": "Traduzione interrotta.",

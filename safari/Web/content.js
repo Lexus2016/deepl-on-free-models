@@ -1,7 +1,7 @@
 /* Reversible, viewport-driven translation in Safari's isolated extension world.
    Зворотний переклад області екрана в ізольованому середовищі Safari. */
 (() => {
-  const version = "1.0.13";
+  const version = "1.0.14";
   if (globalThis.__deepLOFMPage?.version === version) return;
   globalThis.__deepLOFMPage?.dispose?.();
   const excluded = "script,style,noscript,textarea,input:not([type=button],[type=submit],[type=reset]),select,option,pre,code,kbd,samp,svg,math,iframe,canvas,video,audio,object,embed,[contenteditable]:not([contenteditable='false']),[translate='no'],[aria-hidden='true'],.notranslate,template";
@@ -31,11 +31,14 @@
     badgeArea: "This area: {n} of {total}",
     badgeScroll: ". Scroll to continue.",
     badgeLocal: " Apple translation on device.",
-    badgeFailed: " Failed: {failed}."
+    badgeFailed: " Failed: {failed}.",
+    badgeMissingLanguage: "Offline translation is not downloaded: {pair}.", badgeDownload: "Download",
+    badgeDownloadMac: "Open System Settings → General → Language & Region → Translation Languages.",
+    badgeDownloadIOS: "Open Settings → Apps → Translate and download the language."
   };
   const strings = globalThis.__deepLOFMStrings ?? {en: builtIn}, systemLanguage = navigator.language.slice(0, 2).toLowerCase();
   let interfaceLanguage = Object.hasOwn(strings, systemLanguage) ? systemLanguage : "en", positionKey = "", dirty = false;
-  let indicatorDismissed = false, indicatorRetry = null, indicatorClose = null;
+  let indicatorDismissed = false, indicatorRetry = null, indicatorClose = null, indicatorDownload = null;
   const scrollers = new Set();
   const scanCheckpoint = Symbol("scan-checkpoint");
   let records = new Map();
@@ -55,7 +58,7 @@
     observer.observe(root, observed);
     observedRoots.add(root);
   }
-  const initialState = () => ({phase: "idle", active: false, scanning: false, local: false, usingFallback: false, fallbackRequests: 0, fallbackProvider: "", completed: 0, total: 0, skipped: 0, failed: 0, error: null, providerErrors: [], retryAttempt: 0, retryAt: 0, block: {completed: 0, total: 0, failed: 0}});
+  const initialState = () => ({phase: "idle", active: false, scanning: false, local: false, usingFallback: false, fallbackRequests: 0, fallbackProvider: "", completed: 0, total: 0, skipped: 0, failed: 0, error: null, providerErrors: [], missingLanguage: null, manualDownload: false, retryAttempt: 0, retryAt: 0, block: {completed: 0, total: 0, failed: 0}});
   let state = initialState();
   const status = () => ({...state, version, hasTranslation: [...records.values()].some(record => record.parts.some(part => part.translated !== null))});
   globalThis.__deepLOFMPage = {status, version, dispose() {
@@ -69,6 +72,15 @@
 
   const say = (key, values = {}) => Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, value),
     strings[interfaceLanguage][key] || strings.en[key]);
+  // Shown only beside a failure: a download would have kept that text on the device.
+  // Лише поруч із помилкою: після завантаження мови цей текст переклався б на пристрої.
+  const offersLanguage = () => Boolean(state.missingLanguage) && (["error", "waiting"].includes(state.phase) || state.block.failed > 0);
+  async function downloadLanguage() {
+    const {source, target} = state.missingLanguage;
+    let response;
+    try { response = await request({operation: "downloadLanguage", source, target}); } catch {}
+    if (response?.opened !== true) { state.manualDownload = true; paint(); }
+  }
   function describe(seconds) {
     const {completed, total, failed} = state.block;
     let text;
@@ -89,6 +101,11 @@
         const known = ["rateLimited", "translation", "setup", "connection", "timeout"].includes(route.error);
         text += ` ${route.provider}: ${say("reason_" + (known ? route.error : "other"))}.`;
       }
+    }
+    if (offersLanguage()) {
+      const {title, platform} = state.missingLanguage;
+      const manual = platform !== "mac" ? "badgeDownloadIOS" : state.manualDownload ? "badgeDownloadMac" : null;
+      text = say("badgeMissingLanguage", {pair: title}) + (manual ? " " + say(manual) : "") + " " + text;
     }
     return text;
   }
@@ -120,7 +137,12 @@
       indicatorClose.addEventListener("click", event => {
         event.stopPropagation(); indicatorDismissed = true; paint();
       });
-      actions.append(indicatorRetry, indicatorClose); content.append(indicatorText, indicatorMeter);
+      indicatorDownload = document.createElement("button"); indicatorDownload.type = "button";
+      indicatorDownload.addEventListener("click", event => {
+        event.stopPropagation();
+        if (state.missingLanguage) void downloadLanguage();
+      });
+      actions.append(indicatorRetry, indicatorDownload, indicatorClose); content.append(indicatorText, indicatorMeter);
       card.append(content, actions); shadow.append(style, card);
       document.documentElement.append(indicator);
     }
@@ -132,6 +154,9 @@
     if (indicator.style.getPropertyValue("display") !== display) indicator.style.setProperty("display", display, "important");
     const retryHidden = ["running", "waiting"].includes(state.phase) || !(state.phase === "error" || failed > 0);
     if (indicatorRetry.hidden !== retryHidden) indicatorRetry.hidden = retryHidden;
+    const downloadHidden = !offersLanguage() || state.missingLanguage.platform !== "mac";
+    if (indicatorDownload.hidden !== downloadHidden) indicatorDownload.hidden = downloadHidden;
+    if (indicatorDownload.textContent !== say("badgeDownload")) indicatorDownload.textContent = say("badgeDownload");
     const retryLabel = say("badgeRetry"), closeLabel = say("badgeClose");
     if (indicatorRetry.textContent !== retryLabel) indicatorRetry.textContent = retryLabel;
     if (indicatorClose.getAttribute("aria-label") !== closeLabel) {
@@ -516,6 +541,7 @@
         if (Number.isInteger(response?.fallbackRequests)) state.fallbackRequests = Math.max(0, Math.min(20, response.fallbackRequests));
         if (response?.preserved !== true) {
           state.local = response?.local === true;
+          if (state.local) state.missingLanguage = null;
           if (typeof response?.usingFallback === "boolean") { state.usingFallback = response.usingFallback; state.fallbackProvider = response.usingFallback ? (response.provider || "") : ""; }
         }
         const translatedRuns = group.items.length === 1 && typeof response?.text === "string"
@@ -526,6 +552,8 @@
         if (!response || response.error || !valid) {
           const error = response?.error || "translation";
           state.providerErrors = Array.isArray(response?.providerErrors) ? response.providerErrors.filter(route => typeof route?.provider === "string" && typeof route?.error === "string").slice(0, 2) : [];
+          const missing = response?.missingLanguage;
+          if (["source", "target", "title", "platform"].every(key => typeof missing?.[key] === "string")) state.missingLanguage = missing;
           if (error === "rateLimited" && pauseForLimit(response)) {
             for (const {piece} of group.items) piece.attempted = false;
             state.total -= 1;
@@ -570,7 +598,7 @@
       // Continue the same page and language: finished fragments are neither lost nor sent again.
       // Продовжуємо ту саму сторінку й мову: готові фрагменти не втрачаються й не надсилаються знову.
       generation += 1; disconnect(); state.total = state.completed; state.scanning = false;
-      state.failed = 0; state.error = null; state.providerErrors = []; state.retryAttempt = 0; state.phase = "done";
+      state.failed = 0; state.error = null; state.providerErrors = []; state.missingLanguage = null; state.manualDownload = false; state.retryAttempt = 0; state.phase = "done";
       for (const record of records.values()) for (const piece of record.parts) {
         if (piece.translated === null) { piece.failed = false; piece.attempted = false; }
       }

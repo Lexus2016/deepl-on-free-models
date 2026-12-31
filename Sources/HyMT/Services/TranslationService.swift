@@ -672,6 +672,13 @@ final class TranslationService: @unchecked Sendable {
         return sourceLines.map { isBlank($0) ? $0 : rest.removeFirst() }.joined(separator: "\n")
     }
 
+    /// Why local translation was skipped, when the user can fix it by downloading.
+    /// Чому локальний переклад пропущено, якщо це виправляє завантаження мови.
+    func missingAppleLanguage(text: String, target: Language, config: BackendConfig) async -> AppleLanguagePair? {
+        guard config.preferLocalTranslation == true else { return nil }
+        return await apple.missingPair(text, target.code)
+    }
+
     /// Local translation never replaces explicit style, tone or Markdown instructions.
     /// Локальний переклад не підміняє явні вказівки стилю, тону чи Markdown.
     func localTranslation(text: String, style: TranslationStyle = .auto, tone: TranslationTone = .standard,

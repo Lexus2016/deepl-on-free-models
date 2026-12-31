@@ -7,6 +7,7 @@ import Sparkle
 
 extension Notification.Name {
     static let showMainWindow = Notification.Name("ua.admin.hymt.showMainWindow")
+    static let openLink = Notification.Name("ua.admin.hymt.openLink")
 }
 
 @MainActor
@@ -68,6 +69,13 @@ final class AppState: NSObject, ObservableObject {
     /// The result pane holds only the part that was ready before an error or Stop.
     @Published var translationIncomplete = false
     @Published var errorMessage: String?
+    struct AppleDownload: Equatable {
+        let pair: AppleLanguagePair
+        /// Asked for from a webpage, so the system dialog opens without another click.
+        let startsAtOnce: Bool
+    }
+    /// A language whose download would let this text stay on the Mac.
+    @Published var appleDownload: AppleDownload?
     @Published var tokensPerSecond: Double?
     @Published var lastDurationMs: Int?
     @Published var windowRequest = 0
@@ -421,6 +429,7 @@ extension AppState {
         if translationWarningCount != 0 { translationWarningCount = 0 }
         if usingFallback { usingFallback = false }
         if translationIncomplete { translationIncomplete = false }
+        if appleDownload?.startsAtOnce == false { appleDownload = nil }
     }
 
     func translate(force: Bool) {
@@ -636,10 +645,34 @@ extension AppState {
         let language = settings.interfaceLanguage
         let message = (error as? TranslationError)?.message(language) ?? error.localizedDescription
         errorMessage = message
+        offerAppleLanguage(generation: generation)
         if let translationError = error as? TranslationError,
            case .connection = translationError {
             backendStatus = .error(message)
         }
+    }
+
+    /// Only where Apple would have been used: automatic style and default tone.
+    private func offerAppleLanguage(generation: UUID) {
+        guard style == .auto, tone == .standard else { return }
+        let text = sourceText, target = targetLanguage, config = settings.snapshot
+        Task { [weak self] in
+            let pair = await TranslationService().missingAppleLanguage(text: text, target: target, config: config)
+            guard let self, self.currentGeneration == generation, let pair else { return }
+            self.appleDownload = AppleDownload(pair: pair, startsAtOnce: false)
+        }
+    }
+
+    /// The Safari extension opens the app with a link naming the pair.
+    func openPendingLink() {
+        guard let url = AppDelegate.pendingLink else { return }
+        AppDelegate.pendingLink = nil
+        guard let pair = AppleLanguagePair(url: url), Language.with(code: pair.target) != nil else { return }
+        appleDownload = AppleDownload(pair: pair, startsAtOnce: true)
+        tab = .translate
+        // At launch SwiftUI is still creating the window; asking again opens a second one.
+        // Під час запуску SwiftUI ще створює вікно; повторний запит відкрив би друге.
+        if mainWindow != nil { showWindow() } else { NSApp.activate() }
     }
 
     /// Why the result is missing or not complete.

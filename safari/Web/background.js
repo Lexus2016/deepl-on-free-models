@@ -4,7 +4,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
   if (sender.id !== browser.runtime.id || message?.type !== "native") return;
   if (sender.tab && (sender.frameId !== 0 || !/^https?:\/\//.test(sender.url || ""))) return;
   const payload = message.payload;
-  if (!payload || !["status", "translate"].includes(payload.operation)) return;
+  if (!payload || !["status", "translate", "downloadLanguage"].includes(payload.operation)) return;
   return browser.runtime.sendNativeMessage("ua.admin.hymt", payload)
     .catch(() => ({error: "native"}));
 });

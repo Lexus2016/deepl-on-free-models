@@ -85,7 +85,8 @@ struct DeepLoFMApp: App {
     @StateObject private var app = AppState()
 
     var body: some Scene {
-        WindowGroup("DeepL-oFM", id: "main") {
+        // One window only: a group would open another for every link.
+        Window("DeepL-oFM", id: "main") {
             RootView()
                 .environmentObject(app)
         }
@@ -214,6 +215,16 @@ enum AppInstance {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// A link that may arrive before any window is ready to take it.
+    @MainActor static var pendingLink: URL?
+
+    /// Handled here so that SwiftUI does not open one more window for every link.
+    /// Обробляємо тут, щоб SwiftUI не відкривав нове вікно на кожне посилання.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        Self.pendingLink = urls.last
+        NotificationCenter.default.post(name: .openLink, object: nil)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = NSAppearance(named: .darkAqua)
         let showInDock = UserDefaults.standard.object(forKey: "hymt.showInDock") as? Bool ?? true

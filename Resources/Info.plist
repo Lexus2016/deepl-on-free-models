@@ -14,6 +14,17 @@
 	<string>DeepL-oFM</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>ua.admin.hymt</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>deeplofm</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleShortVersionString</key>
 	<string>2.0.11</string>
 	<key>CFBundleVersion</key>

@@ -4,14 +4,26 @@ let language = supported(navigator.language.slice(0, 2).toLowerCase());
 let source, timeout;
 let tabId;
 let providerLabel = "";
-const elements = Object.fromEntries(["intro", "target", "target-label", "provider", "translate", "restore", "stop", "status", "notice"].map(id => [id, document.getElementById(id)]));
+const elements = Object.fromEntries(["intro", "target", "target-label", "provider", "translate", "restore", "stop", "status", "notice", "missing", "download"].map(id => [id, document.getElementById(id)]));
 const t = key => strings[language][key] || strings.en[key] || strings[language].translation;
 function labels() {
   document.documentElement.lang = language;
   for (const key of ["intro", "translate", "restore", "stop", "notice"]) elements[key].textContent = t(key);
   elements["target-label"].textContent = t("target");
 }
+let missing = null, manualDownload = false;
+function offerLanguage(state) {
+  const failing = ["error", "waiting"].includes(state.phase) || state.failed > 0;
+  missing = failing && state.missingLanguage ? state.missingLanguage : null;
+  elements.missing.hidden = !missing;
+  elements.download.hidden = missing?.platform !== "mac";
+  if (!missing) return;
+  const manual = missing.platform !== "mac" ? "badgeDownloadIOS" : manualDownload ? "badgeDownloadMac" : null;
+  elements.missing.textContent = t("badgeMissingLanguage").replace("{pair}", missing.title) + (manual ? " " + t(manual) : "");
+  elements.download.textContent = t("badgeDownload");
+}
 function render(state) {
+  offerLanguage(state);
   elements.provider.textContent = state.local ? t("local") : state.usingFallback ? t("fallback") + ": " + (state.fallbackProvider || providerLabel) : providerLabel;
   const running = state.active ?? state.phase === "running";
   elements.translate.disabled = running;
@@ -80,4 +92,12 @@ elements.translate.addEventListener("click", async () => {
 });
 elements.stop.addEventListener("click", async () => { try { render(await page("stop")); } catch {} });
 elements.restore.addEventListener("click", async () => { try { render(await page("restore")); } catch {} });
+elements.download.addEventListener("click", async () => {
+  if (!missing) return;
+  const {source, target} = missing;
+  let response;
+  try { response = await browser.runtime.sendMessage({type: "native", payload: {operation: "downloadLanguage", source, target}}); } catch {}
+  manualDownload = response?.opened !== true;
+  if (manualDownload) await refresh();
+});
 void initialize();
